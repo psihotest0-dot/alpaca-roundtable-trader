@@ -6,7 +6,7 @@
 # group of alpaca_alerts.yml under its `groups:` (the file name in `rule_files` is then alerts.yml).
 #
 # The series carry the labels the real targets have: job="alpaca-trader", instance=host.docker.internal:9101
-# (service="trader") or :9102 (service="observer"). A gauge that holds a unix time
+# (service="trader"), :9102 (service="observer") or :9103 (service="paper3"). A gauge that holds a unix time
 # (alpaca_heartbeat_timestamp_seconds, ...) is simulated with a series whose value follows the test
 # clock: `0+60x60` with a one-minute interval is "stamped on every sample"; a value that stops growing is
 # a loop that stopped. Unlabelled gauges are exported as 0 from the first scrape even if nothing sets
@@ -35,7 +35,7 @@ tests:
               service: trader
             exp_annotations:
               summary: "The bot's /metrics at host.docker.internal:9101 does not answer"
-              description: "Prometheus has not reached host.docker.internal:9101 for 5 minutes (:9101 is the trading loop, :9102 the Oracle observer). Check `docker ps` (alpaca-trader, alpaca-trader-observe) and that Docker Desktop is running. A restart of the container shows here for a minute and is no reason to worry."
+              description: "Prometheus has not reached host.docker.internal:9101 for 5 minutes (:9101 is the trading loop in dry-run, :9102 the Oracle observer, :9103 paper3 with real paper orders). Check `docker ps` (alpaca-trader, alpaca-trader-observe, alpaca-trader-paper3) and that Docker Desktop is running. A restart of the container shows here for a minute and is no reason to worry."
 
   - name: a short restart of a container does not fire the down alert
     interval: 1m
@@ -223,8 +223,8 @@ tests:
               instance: host.docker.internal:9101
               service: trader
             exp_annotations:
-              summary: "1 open position(s) without a protective stop"
-              description: "The bot found a position that no stop covers and has halted new entries. Look at the account (`docker compose exec trader python -m trading_system reconcile`), fix it by hand at Alpaca, then `resume-entries`. The paper account is shared with other tools, so the position may not be the bot's."
+              summary: "1 open position(s) without a protective stop (trader)"
+              description: "The bot found a position that no stop covers and has halted new entries. Look at the account (`docker compose exec trader python -m trading_system reconcile`), fix it by hand at Alpaca, then `resume-entries`. trader's paper account may be used by other tools too, so there the position may not be the bot's; paper3 has an account of its own."
 
   - name: no unprotected position does not fire
     interval: 1m
@@ -259,7 +259,7 @@ tests:
               instance: host.docker.internal:9101
               service: trader
             exp_annotations:
-              summary: "The check for unprotected positions has not succeeded for 22m 0s"
+              summary: "The check for unprotected positions has not succeeded for 22m 0s (trader)"
               description: "The loop ticks but cannot read the account (Alpaca down, keys rejected, or the connection is cut), so `alpaca_unprotected_positions` is not to be trusted. `docker compose logs --tail 80 trader | grep -i 'emergency check\\|Failed'`."
 
   - name: a protection check that has never succeeded since the start fires
@@ -280,7 +280,7 @@ tests:
               instance: host.docker.internal:9101
               service: trader
             exp_annotations:
-              summary: "The check for unprotected positions has not succeeded for 30m 0s"
+              summary: "The check for unprotected positions has not succeeded for 30m 0s (trader)"
               description: "The loop ticks but cannot read the account (Alpaca down, keys rejected, or the connection is cut), so `alpaca_unprotected_positions` is not to be trusted. `docker compose logs --tail 80 trader | grep -i 'emergency check\\|Failed'`."
 
   - name: a protection check that keeps succeeding does not fire
@@ -313,7 +313,7 @@ tests:
               instance: host.docker.internal:9101
               service: trader
             exp_annotations:
-              summary: "The orders have not been reconciled with the broker for 22m 0s"
+              summary: "The orders have not been reconciled with the broker for 22m 0s (trader)"
               description: "Orders in the database may differ from the broker's. `docker compose logs --tail 80 trader | grep -i 'Could not refresh\\|Housekeeping step failed'`, then `docker compose exec trader python -m trading_system reconcile`."
 
   - name: a reconciliation that keeps succeeding does not fire
@@ -322,6 +322,89 @@ tests:
       - series: 'alpaca_reconcile_timestamp_seconds{job="alpaca-trader", instance="host.docker.internal:9101", service="trader"}'
         values: "0+60x60"
     alert_rule_test:
+      - eval_time: 50m
+        alertname: AlpacaReconcileStale
+        exp_alerts: []
+
+  - name: an unprotected position of paper3 fires, with its own service in the text
+    interval: 1m
+    input_series:
+      - series: 'alpaca_unprotected_positions{job="alpaca-trader", instance="host.docker.internal:9103", service="paper3"}'
+        values: "0 0 2 2 2 2 2 2"
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: AlpacaUnprotectedPositions
+        exp_alerts: []
+      - eval_time: 5m
+        alertname: AlpacaUnprotectedPositions
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              job: alpaca-trader
+              instance: host.docker.internal:9103
+              service: paper3
+            exp_annotations:
+              summary: "2 open position(s) without a protective stop (paper3)"
+              description: "The bot found a position that no stop covers and has halted new entries. Look at the account (`docker compose exec paper3 python -m trading_system reconcile`), fix it by hand at Alpaca, then `resume-entries`. trader's paper account may be used by other tools too, so there the position may not be the bot's; paper3 has an account of its own."
+
+  - name: a protection check of paper3 that stops succeeding fires
+    interval: 1m
+    input_series:
+      - series: 'alpaca_protection_check_timestamp_seconds{job="alpaca-trader", instance="host.docker.internal:9103", service="paper3"}'
+        values: "0+60x5 300x40"
+    alert_rule_test:
+      - eval_time: 25m
+        alertname: AlpacaProtectionCheckStale
+        exp_alerts: []
+      - eval_time: 27m
+        alertname: AlpacaProtectionCheckStale
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              job: alpaca-trader
+              instance: host.docker.internal:9103
+              service: paper3
+            exp_annotations:
+              summary: "The check for unprotected positions has not succeeded for 22m 0s (paper3)"
+              description: "The loop ticks but cannot read the account (Alpaca down, keys rejected, or the connection is cut), so `alpaca_unprotected_positions` is not to be trusted. `docker compose logs --tail 80 paper3 | grep -i 'emergency check\\|Failed'`."
+
+  - name: a reconciliation of paper3 that stops succeeding fires
+    interval: 1m
+    input_series:
+      - series: 'alpaca_reconcile_timestamp_seconds{job="alpaca-trader", instance="host.docker.internal:9103", service="paper3"}'
+        values: "0+60x5 300x40"
+    alert_rule_test:
+      - eval_time: 25m
+        alertname: AlpacaReconcileStale
+        exp_alerts: []
+      - eval_time: 27m
+        alertname: AlpacaReconcileStale
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              job: alpaca-trader
+              instance: host.docker.internal:9103
+              service: paper3
+            exp_annotations:
+              summary: "The orders have not been reconciled with the broker for 22m 0s (paper3)"
+              description: "Orders in the database may differ from the broker's. `docker compose logs --tail 80 paper3 | grep -i 'Could not refresh\\|Housekeeping step failed'`, then `docker compose exec paper3 python -m trading_system reconcile`."
+
+  - name: the trading-loop gauges of paper3 that are fine do not fire
+    interval: 1m
+    input_series:
+      - series: 'alpaca_unprotected_positions{job="alpaca-trader", instance="host.docker.internal:9103", service="paper3"}'
+        values: "0x60"
+      - series: 'alpaca_protection_check_timestamp_seconds{job="alpaca-trader", instance="host.docker.internal:9103", service="paper3"}'
+        values: "0+60x60"
+      - series: 'alpaca_reconcile_timestamp_seconds{job="alpaca-trader", instance="host.docker.internal:9103", service="paper3"}'
+        values: "0+60x60"
+    alert_rule_test:
+      - eval_time: 50m
+        alertname: AlpacaUnprotectedPositions
+        exp_alerts: []
+      - eval_time: 50m
+        alertname: AlpacaProtectionCheckStale
+        exp_alerts: []
       - eval_time: 50m
         alertname: AlpacaReconcileStale
         exp_alerts: []

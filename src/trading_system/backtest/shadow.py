@@ -42,6 +42,7 @@ def simulate_shadow_trade(
     take_profit: Decimal,
     slippage_pct: float,
     fee_pct: float,
+    limit_price: Decimal | None = None,
 ) -> ShadowTrade:
     """`bars`: the symbol's 15-minute bars, sorted, indexed by their start time (UTC). The
     position is held from the bar that starts at `entry_time`; the stop and the target are
@@ -91,6 +92,8 @@ def simulate_shadow_trade(
         exit_price=raw_exit * (Decimal("1") - slippage),
         exit_reason=reason,
         pnl_pct=float(proceeds / cost - Decimal("1")),
+        limit_price=limit_price,
+        stop_price=stop_loss,
     )
 
 
@@ -194,6 +197,7 @@ def play_out(
                 take_profit=plan.take_profit_price,
                 slippage_pct=costs.slippage_pct,
                 fee_pct=costs.fee_pct_per_trade,
+                limit_price=plan.limit_price,
             )
             out.trades.append(last)
     return out

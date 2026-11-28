@@ -24,8 +24,10 @@ is "not shown to help". Even "helps" is a reason to look further; the live loop 
 
 **A look also prints descriptive columns, which are NOT criteria** (plan section 16.3, last paragraph,
 registered on 2026-11-20): the mean return in units of the signal's ATR and the split of the move into
-nights and days, by the same code as `paper-report` (`research/anatomy.py: columns`). They are computed
-before the look is journalled, so a fetch of the daily bars that fails leaves no look behind.
+nights and days, by the same code as `paper-report` (`research/anatomy.py: columns`), and the five
+splits of section 16.3 over the candidate's trades, as numbers only (no "shows something": that bar is
+paper3's). They are computed before the look is journalled, so a fetch of the daily bars that fails
+leaves no look behind.
 """
 
 import logging
@@ -175,17 +177,23 @@ DailyLoader = Callable[[Iterable[str], datetime], Mapping[str, pd.DataFrame]]
 _REASONS = {"STOP_LOSS": anatomy.STOP, "TAKE_PROFIT": anatomy.TARGET}
 
 
+def _price(value: Optional[Any]) -> Optional[float]:
+    return None if value is None else float(value)
+
+
 class TradeColumns:
-    """The descriptive columns of section 16.2 for trades played out from journalled signals: the
-    return in units of the ATR journalled with the signal (`signal_context`, recorded from
-    2026-11-20 on; a signal without one is counted, never filled in) and the nights and days (from
-    `daily`; without it, none). The contexts are read once."""
+    """The descriptive numbers of section 16.2 and 16.3 for trades played out from journalled
+    signals: the return in units of the ATR journalled with the signal (`signal_context`, recorded
+    from 2026-11-20 on; a signal without one is counted, never filled in), the nights and days (from
+    `daily`; without it, none) and the five splits (the R of the plan by the signal's recorded state).
+    The contexts are read once."""
 
     def __init__(self, audit: AuditRepository, now: datetime, daily: Optional[DailyLoader]) -> None:
         self.audit, self.now, self.daily = audit, now, daily
         self._contexts: Optional[dict[tuple[str, str], dict[str, Any]]] = None
 
-    def __call__(self, played: Sequence[ShadowTrade]) -> anatomy.Columns:
+    def trades(self, played: Sequence[ShadowTrade]) -> list[anatomy.Trade]:
+        """The played-out trades as `anatomy.Trade`s, each with its signal's context, if any."""
         if self._contexts is None:
             self._contexts = contexts_by_bar(self.audit, self.now)
         trades: list[anatomy.Trade] = []
@@ -200,15 +208,26 @@ class TradeColumns:
                     exit_time=_utc(t.exit_time).to_pydatetime(),
                     exit_price=float(t.exit_price),
                     exit_reason=_REASONS.get(t.exit_reason, anatomy.OTHER),
-                    quantity=1.0,  # a played-out trade has no size; the columns do not use it
+                    quantity=1.0,  # a played-out trade has no size; nothing here uses it
+                    limit_price=_price(t.limit_price),
+                    stop_price=_price(t.stop_price),
                     context=self._contexts.get((t.symbol, signal_bar.isoformat()), {}),
                 )
             )
+        return trades
+
+    def __call__(self, played: Sequence[ShadowTrade]) -> anatomy.Columns:
+        trades = self.trades(played)
         frames = None
         if self.daily is not None and trades:
             start = min(t.entry_time for t in trades) - timedelta(days=5)
             frames = self.daily((t.symbol for t in trades), start)
         return anatomy.columns(trades, frames)
+
+    def splits(self, played: Sequence[ShadowTrade]) -> tuple[anatomy.SplitResult, ...]:
+        """The five splits of section 16.3, in their registered order."""
+        trades = self.trades(played)
+        return tuple(anatomy.run_split(name, trades) for name in anatomy.SPLITS)
 
 
 def format_columns(
@@ -223,6 +242,28 @@ def format_columns(
         f"  nights and days (log returns): {a} {anatomy.describe_legs(ca)}; {b} "
         f"{anatomy.describe_legs(cb)}",
     ]
+
+
+def _r(value: float) -> str:
+    return "n/a" if not np.isfinite(value) else f"{value:+.3f}"
+
+
+def format_splits(whose: str, splits: Sequence[anatomy.SplitResult]) -> list[str]:
+    """The five splits of a look, as numbers only: no "shows something" here. The bar of section 16.3
+    (t 2.6, 50 trades a side, the same sign in both halves) is paper3's; for the candidates the splits
+    are descriptive and are not read as evidence (section 16.3, last paragraph)."""
+    lines = [
+        f"the five splits of section 16.3 over the {whose}'s trades (descriptive, not evidence; "
+        "mean R of the plan of each side, true / false; t of the difference of the daily means):"
+    ]
+    for s in splits:
+        t = "n/a" if not np.isfinite(s.t) else f"{s.t:+.2f}"
+        lines.append(
+            f"  {s.name}: {s.n_true} / {s.n_false} trades, mean R {_r(s.mean_true)} / "
+            f"{_r(s.mean_false)}, t {t}, same sign in both halves "
+            f"{'yes' if s.same_sign_in_halves else 'no'}"
+        )
+    return lines
 
 
 def run_days(
@@ -269,6 +310,7 @@ class CandidateResult:
     reason: str
     detail: Optional[Detail] = None
     columns: Optional[tuple[anatomy.Columns, anatomy.Columns]] = None  # candidate, control; a look
+    splits: tuple[anatomy.SplitResult, ...] = ()  # over the candidate's trades; a look
 
 
 @dataclass(frozen=True)
@@ -396,9 +438,10 @@ def judge_candidates(
             reason: str,
             detail: Optional[Detail] = None,
             columns: Optional[tuple[anatomy.Columns, anatomy.Columns]] = None,
+            splits: tuple[anatomy.SplitResult, ...] = (),
         ) -> CandidateResult:
             return CandidateResult(
-                name, signals, len(trades), looks, verdict, reason, detail, columns
+                name, signals, len(trades), looks, verdict, reason, detail, columns, splits
             )
 
         if looks >= MAX_LOOKS:
@@ -423,6 +466,7 @@ def judge_candidates(
         detail = _detail(trades, control)
         verdict, reason = _verdict(detail, first_t if looks == 0 else second_t)
         columns = (describe(own_played), describe(control_played))
+        splits = describe.splits(own_played)
         looks_taken.append(
             {
                 "candidate": name,
@@ -436,7 +480,7 @@ def judge_candidates(
                 "daily_t": detail.daily_t,
             }
         )
-        results.append(said(verdict, reason, detail, columns))
+        results.append(said(verdict, reason, detail, columns, splits))
     # Only now: a look that broke on the way (e.g. the daily bars could not be fetched) is not taken,
     # and the command can be run again on the same sample.
     for look in looks_taken:
@@ -481,6 +525,8 @@ def format_candidates(j: Judgement) -> str:
                         ("candidate", r.columns[0]), ("control", r.columns[1])
                     )
                 ]
+            if r.splits:
+                lines += ["    " + line for line in format_splits("candidate", r.splits)]
             lines.append(
                 "    This was a LOOK: it is written to the journal and cannot be repeated for the "
                 "same sample."

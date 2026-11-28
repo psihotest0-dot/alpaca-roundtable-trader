@@ -4,6 +4,7 @@ bars made up with a known truth. The recording side is tested with the observer 
 
 import math
 from datetime import datetime, timedelta, timezone
+from decimal import Decimal
 from pathlib import Path
 from statistics import mean
 from typing import Any, Iterable
@@ -30,7 +31,9 @@ from trading_system.research.candidates import (
     journal_signal,
     judge_candidates,
 )
+from trading_system.research.anatomy import SPLITS
 from trading_system.research.context import SIGNAL_CONTEXT
+from trading_system.risk.entry_plan import build_entry_plan
 from trading_system.storage.repositories import AuditRepository
 from trading_system.storage.research import open_observe_store
 
@@ -629,6 +632,73 @@ def test_without_daily_bars_a_look_shows_the_atr_column_and_says_there_are_no_ni
     text = format_candidates(j)
     assert f"candidate no daily bars for any of the {MIN_TRADES} trades" in text
     assert f"candidate no ATR on record (0 of {MIN_TRADES} trades)" in text
+
+
+def test_a_look_shows_the_five_splits_of_the_candidates_trades_by_the_r_of_its_plan(
+    world: World,
+) -> None:
+    world.fill()
+    world.run_days()
+    for i in range(60):  # the hour is known for 60 of the candidate's signals: 20 early, 40 later
+        world.audit.record(
+            SIGNAL_CONTEXT,
+            {
+                "symbol": f"S{i + 1:04d}",
+                "closed_bar": pd.Timestamp(_closed(i)).isoformat(),
+                "minutes_since_open": 0 if i < 20 else 45,
+            },
+            when=NOW,
+        )
+    for i in range(10):  # and for ten signals only the control has (S0151...): not the candidate's
+        world.audit.record(
+            SIGNAL_CONTEXT,
+            {
+                "symbol": f"S{MIN_TRADES + i + 1:04d}",
+                "closed_bar": pd.Timestamp(_closed(i)).isoformat(),
+                "minutes_since_open": 0,
+            },
+            when=NOW,
+        )
+    played = play_out(
+        [SignalToPlay(f"x{i}", f"S{i + 1:04d}", pd.Timestamp(_closed(i)), LATE) for i in range(60)],
+        world.store,
+        world.settings,
+    ).trades
+    # the R of the plan, from the plan of the live settings: limit 0.1 % above the entry bar's open,
+    # stop 4 % below the limit
+    for t in played:
+        plan = build_entry_plan(
+            Decimal("100.0"),
+            limit_buffer_pct=Decimal(str(world.settings.entry_limit_buffer_pct)),
+            stop_loss_pct=Decimal(str(world.settings.stop_loss_pct)),
+            take_profit_pct=Decimal(str(world.settings.take_profit_pct)),
+        )
+        assert (t.limit_price, t.stop_price) == (plan.limit_price, plan.stop_price)
+    r = [float((t.exit_price - t.entry_price) / (t.limit_price - t.stop_price)) for t in played]  # type: ignore[operator]
+
+    j = world.judge()
+
+    s = _result(j).splits
+    assert [x.name for x in s] == list(SPLITS)  # the registered five, in their order
+    hour = s[3]
+    assert (hour.n_true, hour.n_false) == (20, 40)
+    assert hour.mean_true == pytest.approx(mean(r[:20])) and 0.4 < hour.mean_true < 0.7
+    assert hour.mean_false == pytest.approx(mean(r[20:]))
+    assert (s[0].n_true, s[0].n_false) == (0, 0)  # no group on record: on neither side
+    text = format_candidates(j)
+    assert "the five splits of section 16.3 over the candidate's trades" in text
+    assert "hour: first 30 minutes: 20 / 40 trades, mean R +" in text
+    assert "SHOWS SOMETHING" not in text and "not shown" not in text
+    assert text.index("the five splits") < text.index("This was a LOOK")
+
+
+def test_below_the_minimum_there_are_no_splits(world: World) -> None:
+    world.fill(trades=MIN_TRADES - 1)
+    world.run_days()
+
+    j = world.judge()
+
+    assert all(r.splits == () for r in j.results) and "five splits" not in format_candidates(j)
 
 
 # ------------------------------------------------------------------------------ the command

@@ -46,11 +46,11 @@ x-oracle-env: &oracle-env
   ORACLE_BACKEND_TOKEN: ${ORACLE_BACKEND_TOKEN:-${ORACLE_TOKEN:-}}
   ORACLE_TIMEOUT_SECONDS: ${ORACLE_TIMEOUT_SECONDS:-10}
 
-# The metrics page (Prometheus text format) of the two loops, trader and observe: the Go backend's
-# Prometheus reads it, and its Grafana shows it (docs/operations.md, "Metrics"; the rules and the
-# dashboard are in ops/). Inside the container the server must listen on all interfaces (the host
+# The metrics page (Prometheus text format) of the three loops, trader, observe and paper3: the Go
+# backend's Prometheus reads it, and its Grafana shows it (docs/operations.md, "Metrics"; the rules and
+# the dashboard are in ops/). Inside the container the server must listen on all interfaces (the host
 # cannot reach a container's 127.0.0.1); what keeps it off the network is that the port is published
-# on 127.0.0.1 of the PC only. Both containers use 9100 inside, the PC sees 9101 and 9102.
+# on 127.0.0.1 of the PC only. All three use 9100 inside, the PC sees 9101, 9102 and 9103.
 x-metrics-env: &metrics-env
   METRICS_ENABLED: "true"
   METRICS_HOST: 0.0.0.0
@@ -262,7 +262,7 @@ services:
     logging: *logging
     stop_grace_period: 30s
     environment:
-      <<: *oracle-env
+      <<: [*oracle-env, *metrics-env]
       # Written out, not read from .env: .env holds the shadow-or-off setting of trader and observe, and
       # an Oracle that was silently off here would make paper3 trade without the model while it looks on.
       ORACLE_ENABLED: "true"
@@ -283,6 +283,9 @@ services:
       MAX_GROSS_EXPOSURE_PCT: "0.80"
       WATCHLIST_PRESET: paper3_portfolio  # the 55-stock portfolio (section 6 of docs/paper-third-account.md), switched on 2026-11-20
       SIGNAL_CONTEXT_ENABLED: "true"  # the state of the world at every signal (docs/strategy-research-plan.md, section 16)
+    # Its /metrics (2026-11-28), scraped as host.docker.internal:9103 with service="paper3"; loopback only.
+    ports:
+      - "127.0.0.1:9103:9100"
     volumes:
       - trading_var:/app/var
     command:

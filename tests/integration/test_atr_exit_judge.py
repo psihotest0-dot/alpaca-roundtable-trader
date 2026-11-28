@@ -352,6 +352,35 @@ def test_a_look_shows_the_descriptive_columns_of_both_exits(world: World, small:
     assert text.index("descriptive, not criteria") < text.index("This was a LOOK")
 
 
+def test_an_atr_look_shows_the_splits_of_the_candidate_exits_trades(
+    world: World, small: None
+) -> None:
+    # the live exit takes its +5 % target, the candidate rides on and is stopped: the two exits'
+    # trades differ in sign, so the splits show whose trades they are
+    world.fill(REVERSAL, 12, days=12)
+    world.run_days()
+    for i in range(6):  # the hour is known for six signals: three early, three later
+        world.audit.record(
+            SIGNAL_CONTEXT,
+            {
+                "symbol": f"S{i + 1:04d}",
+                "closed_bar": session_bar(BASE, i, 0).isoformat(),
+                "minutes_since_open": 0 if i < 3 else 45,
+            },
+            when=NOW,
+        )
+
+    j = judge_atr_exit(world.audit, world.store, world.settings, NOW)
+
+    hour = j.splits[3]
+    assert hour.name == "hour: first 30 minutes" and (hour.n_true, hour.n_false) == (3, 3)
+    # stopped at its own stop of 6 ATR: about -1 R of its own plan (the live exit's trades are +1.2 R)
+    assert -1.3 < hour.mean_true < -0.9 and -1.3 < hour.mean_false < -0.9
+    text = format_atr_exit(j)
+    assert "the five splits of section 16.3 over the candidate exit's trades" in text
+    assert text.index("the five splits") < text.index("This was a LOOK")
+
+
 def test_an_atr_look_whose_daily_bars_cannot_be_fetched_is_not_taken(
     world: World, small: None
 ) -> None:

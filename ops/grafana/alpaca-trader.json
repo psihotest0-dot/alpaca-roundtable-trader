@@ -169,7 +169,7 @@
       "title": "Positions without a stop",
       "targets": [
         {
-          "expr": "alpaca_unprotected_positions{service=\"trader\"}",
+          "expr": "alpaca_unprotected_positions{service=~\"trader|paper3\"}",
           "legendFormat": "{{service}}",
           "refId": "A"
         }
@@ -199,7 +199,7 @@
         },
         "overrides": []
       },
-      "description": "Trading loop only. Anything above 0 halts new entries (alert AlpacaUnprotectedPositions). A 0 is only to be trusted while 'since the last protection check' below is small.",
+      "description": "Trading loop only. Anything above 0 halts new entries (alert AlpacaUnprotectedPositions). A 0 is only to be trusted while 'since the last protection check' below is small. One value for each trading loop: trader (dry-run) and paper3 (real paper orders).",
       "id": 5
     },
     {
@@ -232,7 +232,7 @@
       "title": "Since the last protection check",
       "targets": [
         {
-          "expr": "time() - alpaca_protection_check_timestamp_seconds{service=\"trader\"}",
+          "expr": "time() - alpaca_protection_check_timestamp_seconds{service=~\"trader|paper3\"}",
           "legendFormat": "{{service}}",
           "refId": "A"
         }
@@ -266,7 +266,7 @@
         },
         "overrides": []
       },
-      "description": "Trading loop only. The check runs on every tick; a check that cannot read the broker does not count. Red above 15 minutes (alert AlpacaProtectionCheckStale).",
+      "description": "Trading loop only. The check runs on every tick; a check that cannot read the broker does not count. Red above 15 minutes (alert AlpacaProtectionCheckStale). One value for each trading loop: trader (dry-run) and paper3 (real paper orders).",
       "id": 7
     },
     {
@@ -274,7 +274,7 @@
       "title": "Since the last order reconciliation",
       "targets": [
         {
-          "expr": "time() - alpaca_reconcile_timestamp_seconds{service=\"trader\"}",
+          "expr": "time() - alpaca_reconcile_timestamp_seconds{service=~\"trader|paper3\"}",
           "legendFormat": "{{service}}",
           "refId": "A"
         }
@@ -308,7 +308,7 @@
         },
         "overrides": []
       },
-      "description": "Trading loop only. The orders in the database are refreshed from the broker on every tick. Red above 15 minutes (alert AlpacaReconcileStale).",
+      "description": "Trading loop only. The orders in the database are refreshed from the broker on every tick. Red above 15 minutes (alert AlpacaReconcileStale). One value for each trading loop: trader (dry-run) and paper3 (real paper orders).",
       "id": 8
     },
     {
@@ -420,8 +420,8 @@
       "title": "Signals refused by risk, per day",
       "targets": [
         {
-          "expr": "sum by (reason) (increase(alpaca_rejected_signals_total[1d]))",
-          "legendFormat": "{{reason}}",
+          "expr": "sum by (service, reason) (increase(alpaca_rejected_signals_total[1d]))",
+          "legendFormat": "{{service}} {{reason}}",
           "refId": "A"
         }
       ],
@@ -442,7 +442,7 @@
         },
         "overrides": []
       },
-      "description": "The reason is the refusal's text up to its first colon, so that numbers cannot make new series. Trading loop only.",
+      "description": "The reason is the refusal's text up to its first colon, so that numbers cannot make new series. Trading loop only. By loop: trader and paper3.",
       "id": 13
     },
     {
@@ -463,8 +463,8 @@
       "title": "Answers per hour, by verdict and kind",
       "targets": [
         {
-          "expr": "sum by (verdict, kind) (increase(alpaca_oracle_answers_total[1h]))",
-          "legendFormat": "{{verdict}} {{kind}}",
+          "expr": "sum by (service, verdict, kind) (increase(alpaca_oracle_answers_total[1h]))",
+          "legendFormat": "{{service}} {{verdict}} {{kind}}",
           "refId": "A"
         }
       ],
@@ -485,7 +485,7 @@
         },
         "overrides": []
       },
-      "description": "kind = answer (the model answered), cached (a final answer served from the record), or the cause when there was none: unavailable, timeout, unauthorized, bad_request, bad_reply, internal, failed. The backend's own view of the same calls (oracle_requests_total) is on its dashboard, with its alerts.",
+      "description": "kind = answer (the model answered), cached (a final answer served from the record), or the cause when there was none: unavailable, timeout, unauthorized, bad_request, bad_reply, internal, failed. The backend's own view of the same calls (oracle_requests_total) is on its dashboard, with its alerts. By loop: trader and observe in shadow mode, paper3 in active mode (it obeys the verdict).",
       "id": 15
     },
     {
@@ -540,7 +540,7 @@
     },
     {
       "type": "row",
-      "title": "Account (trading loop, dry-run)",
+      "title": "Account (trader, dry-run)",
       "collapsed": false,
       "gridPos": {
         "x": 0,
@@ -626,11 +626,97 @@
     },
     {
       "type": "row",
-      "title": "Strategy candidates (observer, forward in time, no orders)",
+      "title": "Account (paper3, real paper orders)",
       "collapsed": false,
       "gridPos": {
         "x": 0,
         "y": 36,
+        "w": 24,
+        "h": 1
+      },
+      "panels": [],
+      "id": 25
+    },
+    {
+      "type": "timeseries",
+      "title": "Equity",
+      "targets": [
+        {
+          "expr": "alpaca_account_equity{service=\"paper3\"}",
+          "legendFormat": "equity",
+          "refId": "A"
+        }
+      ],
+      "gridPos": {
+        "x": 0,
+        "y": 37,
+        "w": 8,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "currencyUSD"
+        },
+        "overrides": []
+      },
+      "description": "paper3's own paper account (05IN), read after each look for entries. Real paper orders: this moves with the bot's own fills and with the positions' prices.",
+      "id": 26
+    },
+    {
+      "type": "timeseries",
+      "title": "Open positions",
+      "targets": [
+        {
+          "expr": "alpaca_active_positions{service=\"paper3\"}",
+          "legendFormat": "positions",
+          "refId": "A"
+        }
+      ],
+      "gridPos": {
+        "x": 8,
+        "y": 37,
+        "w": 8,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": []
+      },
+      "description": "paper3's open positions (at most 20), real bracket orders at Alpaca.",
+      "id": 27
+    },
+    {
+      "type": "timeseries",
+      "title": "Gross exposure",
+      "targets": [
+        {
+          "expr": "alpaca_gross_exposure{service=\"paper3\"}",
+          "legendFormat": "exposure",
+          "refId": "A"
+        }
+      ],
+      "gridPos": {
+        "x": 16,
+        "y": 37,
+        "w": 8,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit"
+        },
+        "overrides": []
+      },
+      "description": "paper3's gross exposure as a share of its equity (capped at 0.80).",
+      "id": 28
+    },
+    {
+      "type": "row",
+      "title": "Strategy candidates (observer, forward in time, no orders)",
+      "collapsed": false,
+      "gridPos": {
+        "x": 0,
+        "y": 45,
         "w": 24,
         "h": 1
       },
@@ -649,7 +735,7 @@
       ],
       "gridPos": {
         "x": 0,
-        "y": 37,
+        "y": 46,
         "w": 16,
         "h": 8
       },
@@ -672,7 +758,7 @@
       ],
       "gridPos": {
         "x": 16,
-        "y": 37,
+        "y": 46,
         "w": 8,
         "h": 4
       },

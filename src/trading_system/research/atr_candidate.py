@@ -19,7 +19,8 @@ time held, the share still open and the worst trade of both exits are printed bu
 the candidate does not earn more but evens out the risk, that is said and is not "helps".
 
 A look also prints the descriptive columns of plan section 16.2 for both exits (return in ATR units,
-nights and days; `research/candidates.py: TradeColumns`), computed before the look is journalled.
+nights and days; `research/candidates.py: TradeColumns`) and the five splits of 16.3 over the
+candidate exit's trades (numbers only), computed before the look is journalled.
 """
 
 import statistics
@@ -34,7 +35,7 @@ import pandas as pd
 from trading_system.backtest.analysis import t_statistic
 from trading_system.backtest.models import ShadowTrade
 from trading_system.backtest.shadow import SignalToPlay, play_out
-from trading_system.research.anatomy import Columns
+from trading_system.research.anatomy import Columns, SplitResult
 from trading_system.research.candidates import (
     CONTROL,
     DAILY_T,
@@ -47,6 +48,7 @@ from trading_system.research.candidates import (
     DailyLoader,
     TradeColumns,
     format_columns,
+    format_splits,
     mature_signals,
     run_days,
 )
@@ -103,6 +105,7 @@ class AtrJudgement:
     reason: str
     detail: Optional[Detail] = None
     columns: Optional[tuple[Columns, Columns]] = None  # live exit, candidate; in a look only
+    splits: tuple[SplitResult, ...] = ()  # over the candidate exit's trades; in a look only
 
 
 Played = tuple[list[ShadowTrade], list[ShadowTrade]]  # the paired trades: live exit, candidate
@@ -227,9 +230,10 @@ def judge_atr_exit(
         reason: str,
         detail: Optional[Detail] = None,
         columns: Optional[tuple[Columns, Columns]] = None,
+        splits: tuple[SplitResult, ...] = (),
     ) -> AtrJudgement:
         return AtrJudgement(
-            days, len(signals), len(pairs), no_atr, looks, verdict, reason, detail, columns
+            days, len(signals), len(pairs), no_atr, looks, verdict, reason, detail, columns, splits
         )
 
     if looks >= MAX_LOOKS:
@@ -245,6 +249,7 @@ def judge_atr_exit(
     verdict, reason = _verdict(detail, FIRST_LOOK_T if looks == 0 else SECOND_LOOK_T)
     describe = TradeColumns(audit, now, daily)
     columns = (describe(played[0]), describe(played[1]))  # before the look is journalled
+    splits = describe.splits(played[1])
     audit.record(
         JUDGEMENT_EVENT,
         {
@@ -260,7 +265,7 @@ def judge_atr_exit(
         },
         when=now,
     )
-    return said(verdict, reason, detail, columns)
+    return said(verdict, reason, detail, columns, splits)
 
 
 def _pct(value: float) -> str:
@@ -296,6 +301,8 @@ def format_atr_exit(j: AtrJudgement) -> str:
                 "  " + line
                 for line in format_columns(("live exit", j.columns[0]), ("candidate", j.columns[1]))
             ]
+        if j.splits:
+            lines += ["  " + line for line in format_splits("candidate exit", j.splits)]
         lines.append(
             "  This was a LOOK: it is written to the journal and cannot be repeated for the same "
             "sample."

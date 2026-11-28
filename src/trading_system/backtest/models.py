@@ -53,6 +53,11 @@ class ShadowTrade(BaseModel):
         str  # STOP_LOSS, TAKE_PROFIT, or OPEN (neither level reached before the data ended)
     )
     pnl_pct: float  # on the cost basis, after fees and slippage, like BacktestTrade.pnl_pct
+    # The plan's entry limit and stop, for the R of the plan (research plan 16.2). The stop is always
+    # the one simulated; the limit is set by backtest/shadow.py: play_out (None in the backtest's own
+    # shadow trades, where nobody needs it).
+    limit_price: Optional[Decimal] = None
+    stop_price: Optional[Decimal] = None
 
 
 class BacktestPosition(BaseModel):
