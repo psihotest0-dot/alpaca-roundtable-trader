@@ -1077,6 +1077,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 format_candidates,
                 judge_candidates,
             )
+            from trading_system.research.paper_report import DailyBars
             from trading_system.storage.database import get_engine, get_session_factory
             from trading_system.storage.repositories import AuditRepository
             from trading_system.storage.research import SameDatabaseError, open_observe_store
@@ -1092,9 +1093,17 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 return 1
             audit = AuditRepository(factory)
             now = datetime.now(timezone.utc)
-            print(format_candidates(judge_candidates(audit, candle_store, settings, now)))
+
+            from trading_system.data.alpaca_data import AlpacaData
+
+            def make_data() -> AlpacaData:
+                return AlpacaData(settings)
+
+            # The daily bars of the nights (plan section 16.2): fetched only in a look, once a symbol.
+            daily = DailyBars(make_data, now)
+            print(format_candidates(judge_candidates(audit, candle_store, settings, now, daily)))
             print()
-            print(format_atr_exit(judge_atr_exit(audit, candle_store, settings, now)))
+            print(format_atr_exit(judge_atr_exit(audit, candle_store, settings, now, daily)))
             return 0
         except Exception as e:
             print(f"judge-candidates error: {type(e).__name__}: {e}")

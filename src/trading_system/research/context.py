@@ -12,7 +12,7 @@ loop goes on. A field that cannot be known is `None`, never a guess, and nothing
 
 import logging
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import date, datetime, timedelta, timezone
 from typing import Any, Callable, Iterable, Mapping, Optional
 from zoneinfo import ZoneInfo
 
@@ -89,6 +89,16 @@ def minutes_since_open(closed_bar: pd.Timestamp) -> int:
 def _utc(instant: Any) -> pd.Timestamp:
     stamp = pd.Timestamp(instant)
     return stamp.tz_localize("UTC") if stamp.tzinfo is None else stamp.tz_convert("UTC")
+
+
+def contexts_by_bar(audit_repo: Any, now: datetime) -> dict[tuple[str, str], dict[str, Any]]:
+    """Every `signal_context` journalled up to `now`, by (symbol, signal bar as UTC ISO text). Of the
+    duplicates (one bar from several sources, or after a restart) the first is kept (section 16.1)."""
+    out: dict[tuple[str, str], dict[str, Any]] = {}
+    since = datetime(2000, 1, 1, tzinfo=timezone.utc)
+    for _, details in audit_repo.events(SIGNAL_CONTEXT, since, now + timedelta(days=1)):
+        out.setdefault((str(details["symbol"]), str(details["closed_bar"])), details)
+    return out
 
 
 class ContextRecorder:

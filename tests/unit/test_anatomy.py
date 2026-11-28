@@ -15,6 +15,9 @@ from trading_system.research.anatomy import (
     TARGET,
     Report,
     Trade,
+    columns,
+    describe_atr,
+    describe_legs,
     format_report,
     leg_split,
     pair_round_trips,
@@ -250,6 +253,44 @@ def test_from_300_the_result_and_the_splits_are_shown() -> None:
 
     assert "mean R of the plan" in text and "the five splits" in text
     assert "hour: first 30 minutes" in text and "not shown until" not in text
+
+
+def test_from_300_the_return_in_atr_units_and_the_nights_are_printed_as_registered() -> None:
+    # +2 % each, entered on Friday 2026-11-20 and closed a day later: one night of ln(101/100); an
+    # ATR of 2 % on record for the first 100; no daily bars for the 50 trades of BBB
+    trades = [
+        trade(100.0, 102.0, context={"atr_pct": 2.0} if i < 100 else {}, symbol="AAA")
+        for i in range(250)
+    ] + [trade(100.0, 102.0, symbol="BBB") for _ in range(50)]
+    bars = {"AAA": daily({"2026-11-20": (100.0, 100.0), "2026-11-21": (101.0, 101.0)})}
+
+    text = format_report(Report(trades=trades, entries_filled=300, daily=bars))
+
+    days = (math.log(1.02) - math.log(1.01)) * 100
+    assert (
+        "result: mean R of the plan +0.488 over 300 trades; mean return in ATR units +1.000 over 100"
+        in text
+    )
+    assert (
+        f"nights +0.995 % and days {days:+.3f} % a trade (log returns, 250 trades); 100 % slept "
+        "at least one night" in text
+    )
+
+
+def test_the_columns_count_what_is_missing_and_fill_nothing_in() -> None:
+    trades = [trade(context={"atr_pct": 2.5}), trade(), trade(symbol="BBB")]
+
+    c = columns(trades, None)
+
+    assert (c.trades, c.atr_trades, c.mean_r_atr) == (3, 1, pytest.approx(2.0))
+    assert (c.leg_trades, c.mean_nights_pct, c.mean_days_pct, c.slept) == (0, None, None, 0)
+    assert describe_legs(c) == "no daily bars for any of the 3 trades"
+    assert describe_atr(columns([trade()], None)) == "no ATR on record (0 of 1 trades)"
+    # a trade within one day has no night, and is not counted as one that slept
+    same_day = trade(100.0, 101.0, held_days=0)
+    c = columns([same_day], {"AAA": daily({"2026-11-20": (100.0, 100.0)})})
+    assert (c.leg_trades, c.slept, c.mean_nights_pct) == (1, 0, 0.0)
+    assert c.mean_days_pct == pytest.approx(math.log(1.01) * 100)
 
 
 def test_an_empty_report_says_so() -> None:

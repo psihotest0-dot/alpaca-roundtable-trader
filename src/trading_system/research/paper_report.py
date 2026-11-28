@@ -7,7 +7,7 @@ the planned stop, the signal and its `signal_context`). Read-only: it places and
 
 import logging
 from datetime import datetime, timedelta, timezone
-from typing import Any, Callable, Optional
+from typing import Any, Callable, Iterable, Optional
 
 import pandas as pd
 
@@ -21,13 +21,13 @@ from trading_system.research.anatomy import (
     pair_round_trips,
     trades_from_trips,
 )
-from trading_system.research.context import SIGNAL_CONTEXT
+from trading_system.research.context import contexts_by_bar
 
 logger = logging.getLogger(__name__)
 
 # The clocks of paper3 on the 55-stock portfolio started on this day (docs/paper-third-account.md, 6.2).
 SINCE = datetime(2026, 11, 20, tzinfo=timezone.utc)
-EPOCH = datetime(2000, 1, 1, tzinfo=timezone.utc)
+SYMBOLS_PER_REQUEST = 100
 
 
 def exit_reason_of(order_type: Any) -> str:
@@ -48,6 +48,41 @@ def daily_frame(bars: pd.DataFrame) -> pd.DataFrame:
     )
 
 
+class DailyBars:
+    """The daily SIP bars for the nights of section 16.2 (adjusted for splits and dividends, as every
+    bulk fetch is), as `daily_frame`s by symbol. Read-only, and each symbol is fetched once: a second
+    call asks Alpaca only for the symbols it has not fetched from that start or earlier.
+
+    `make_data` gives the data client (an `AlpacaData`); it is called only when bars are first needed,
+    so a caller that needs none never makes one."""
+
+    def __init__(self, make_data: Callable[[], Any], now: datetime) -> None:
+        self._make_data = make_data
+        self._data: Any = None
+        self.now = now
+        self._frames: dict[str, pd.DataFrame] = {}
+        self._fetched_from: dict[str, datetime] = {}
+
+    def __call__(self, symbols: Iterable[str], start: datetime) -> dict[str, pd.DataFrame]:
+        wanted = sorted(set(symbols))
+        missing = [
+            s for s in wanted if s not in self._fetched_from or self._fetched_from[s] > start
+        ]
+        if missing:
+            from alpaca.data.timeframe import TimeFrame
+
+            if self._data is None:
+                self._data = self._make_data()
+            for i in range(0, len(missing), SYMBOLS_PER_REQUEST):
+                chunk = missing[i : i + SYMBOLS_PER_REQUEST]
+                got = self._data.fetch_bars_bulk(chunk, TimeFrame.Day, start, self.now, feed="sip")
+                for symbol, bars in got.items():
+                    self._frames[symbol] = daily_frame(bars)
+                for symbol in chunk:  # one without bars is not asked again for the same start
+                    self._fetched_from[symbol] = start
+        return {s: self._frames[s] for s in wanted if s in self._frames}
+
+
 def entry_lookup(
     session_factory: Any, audit: Any, now: datetime
 ) -> Callable[[str], dict[str, Any]]:
@@ -60,9 +95,7 @@ def entry_lookup(
         StrategySignalModel,
     )
 
-    contexts: dict[tuple[str, str], dict[str, Any]] = {}
-    for _, details in audit.events(SIGNAL_CONTEXT, EPOCH, now + timedelta(days=1)):
-        contexts.setdefault((details["symbol"], details["closed_bar"]), details)
+    contexts = contexts_by_bar(audit, now)
 
     def facts(broker_order_id: str) -> dict[str, Any]:
         out: dict[str, Any] = {}
@@ -122,16 +155,8 @@ def gather(
         entries_filled=len(entries),
     )
     if len(trades) >= MIN_CLOSED_TRADES:
-        from alpaca.data.timeframe import TimeFrame
-
         start = min(t.entry_time for t in trades) - timedelta(days=5)
-        symbols = sorted({t.symbol for t in trades})
-        frames: dict[str, pd.DataFrame] = {}
-        for i in range(0, len(symbols), 100):
-            frames.update(
-                data.fetch_bars_bulk(symbols[i : i + 100], TimeFrame.Day, start, now, feed="sip")
-            )
-        report.daily = {symbol: daily_frame(bars) for symbol, bars in frames.items()}
+        report.daily = DailyBars(lambda: data, now)((t.symbol for t in trades), start)
     return report
 
 

@@ -1,7 +1,7 @@
 """`paper-report` (research/paper_report.py): the trades are rebuilt from the account's fills, the entry
 facts from our own journal, and the numbers about the result stay shut below 300 closed trades."""
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from typing import Any
 
@@ -16,7 +16,7 @@ from trading_system.domain.enums import (
 )
 from trading_system.research.anatomy import STOP, TARGET, format_report
 from trading_system.research.context import SIGNAL_CONTEXT
-from trading_system.research.paper_report import gather
+from trading_system.research.paper_report import DailyBars, gather
 from trading_system.storage.models import (
     BrokerOrderModel,
     OrderIntentModel,
@@ -230,3 +230,40 @@ def test_from_300_trades_the_daily_bars_are_fetched_for_the_nights(
     assert report.daily is not None and "AXTI" in report.daily
     assert "no closed trade has its planned stop on record" in format_report(report)
     assert "the five splits" in format_report(report)
+
+
+def test_the_daily_bars_are_fetched_once_a_symbol_in_requests_of_100_and_the_client_when_needed() -> (
+    None
+):
+    made: list[int] = []
+    asked: list[tuple[list[str], datetime]] = []
+
+    class Data:
+        def fetch_bars_bulk(
+            self, symbols: Any, timeframe: Any, start: Any, end: Any, feed: Any = None
+        ) -> Any:
+            assert feed == "sip" and end == NOW
+            asked.append((list(symbols), start))
+            index = pd.DatetimeIndex(["2026-11-20 05:00"]).tz_localize("UTC")
+            frame = pd.DataFrame({"open": 1.0, "close": 2.0}, index=index)
+            return {s: frame for s in symbols if s != "S000"}
+
+    def make() -> Data:
+        made.append(1)
+        return Data()
+
+    daily = DailyBars(make, NOW)
+    start = datetime(2026, 11, 1, tzinfo=timezone.utc)
+    assert daily([], start) == {} and made == []  # nothing asked, no client made
+
+    symbols = [f"S{i:03d}" for i in range(250)]
+    got = daily(reversed(symbols), start)
+    assert [len(a) for a, _ in asked] == [100, 100, 50] and made == [1]
+    assert len(got) == 249 and "S000" not in got  # a symbol without bars is left out
+    assert list(got["S001"].index) == [pd.Timestamp("2026-11-20")]  # by New York date
+
+    assert len(daily(symbols[:10], start)) == 9  # all fetched already, S000 (no bars) too
+    assert len(asked) == 3
+    earlier = start - timedelta(days=10)
+    daily(["S001"], earlier)  # from an earlier start it is asked again
+    assert asked[-1] == (["S001"], earlier) and made == [1]

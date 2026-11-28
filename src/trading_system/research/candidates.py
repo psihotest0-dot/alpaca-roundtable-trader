@@ -21,10 +21,15 @@ with t against zero at the bar, (2) a mean above the control's, Welch t >= DIFFE
 sign in both halves of the sample, in time, for both the mean and the difference, (4) a t of the
 per-day means against zero of at least DAILY_T (trades of one day are not independent). Anything else
 is "not shown to help". Even "helps" is a reason to look further; the live loop is never switched by it.
+
+**A look also prints descriptive columns, which are NOT criteria** (plan section 16.3, last paragraph,
+registered on 2026-11-20): the mean return in units of the signal's ATR and the split of the move into
+nights and days, by the same code as `paper-report` (`research/anatomy.py: columns`). They are computed
+before the look is journalled, so a fetch of the daily bars that fails leaves no look behind.
 """
 
 import logging
-from collections.abc import Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Any, Optional
@@ -34,9 +39,12 @@ import numpy as np
 import pandas as pd
 
 from trading_system.backtest.analysis import t_statistic, welch_t
+from trading_system.backtest.models import ShadowTrade
 from trading_system.backtest.shadow import BAR, SignalToPlay, play_out
 from trading_system.domain.models import StrategySignal
 from trading_system.observability import metrics
+from trading_system.research import anatomy
+from trading_system.research.context import contexts_by_bar
 from trading_system.storage.repositories import AuditRepository, MarketBarRepository
 from trading_system.strategy.base import BaseStrategy
 from trading_system.strategy.trend import filter_signals
@@ -158,6 +166,65 @@ def journalled_signals(audit: AuditRepository, now: datetime) -> dict[str, list[
     return {strategy: list(found.values()) for strategy, found in out.items()}
 
 
+# ------------------------------------------------------------- the descriptive columns
+
+# (symbols, start) -> the daily bars by symbol, `open` and `close` by New York date
+# (research/paper_report.py: DailyBars, which fetches Alpaca's SIP bars, read-only).
+DailyLoader = Callable[[Iterable[str], datetime], Mapping[str, pd.DataFrame]]
+
+_REASONS = {"STOP_LOSS": anatomy.STOP, "TAKE_PROFIT": anatomy.TARGET}
+
+
+class TradeColumns:
+    """The descriptive columns of section 16.2 for trades played out from journalled signals: the
+    return in units of the ATR journalled with the signal (`signal_context`, recorded from
+    2026-11-20 on; a signal without one is counted, never filled in) and the nights and days (from
+    `daily`; without it, none). The contexts are read once."""
+
+    def __init__(self, audit: AuditRepository, now: datetime, daily: Optional[DailyLoader]) -> None:
+        self.audit, self.now, self.daily = audit, now, daily
+        self._contexts: Optional[dict[tuple[str, str], dict[str, Any]]] = None
+
+    def __call__(self, played: Sequence[ShadowTrade]) -> anatomy.Columns:
+        if self._contexts is None:
+            self._contexts = contexts_by_bar(self.audit, self.now)
+        trades: list[anatomy.Trade] = []
+        for t in played:
+            entry = _utc(t.entry_time)
+            signal_bar = entry - BAR  # play_out enters at the open of the bar after the signal's
+            trades.append(
+                anatomy.Trade(
+                    symbol=t.symbol,
+                    entry_time=entry.to_pydatetime(),
+                    entry_price=float(t.entry_price),
+                    exit_time=_utc(t.exit_time).to_pydatetime(),
+                    exit_price=float(t.exit_price),
+                    exit_reason=_REASONS.get(t.exit_reason, anatomy.OTHER),
+                    quantity=1.0,  # a played-out trade has no size; the columns do not use it
+                    context=self._contexts.get((t.symbol, signal_bar.isoformat()), {}),
+                )
+            )
+        frames = None
+        if self.daily is not None and trades:
+            start = min(t.entry_time for t in trades) - timedelta(days=5)
+            frames = self.daily((t.symbol for t in trades), start)
+        return anatomy.columns(trades, frames)
+
+
+def format_columns(
+    first: tuple[str, anatomy.Columns], second: tuple[str, anatomy.Columns]
+) -> list[str]:
+    """The lines a look prints for two sets of trades, e.g. ("candidate", ...), ("control", ...)."""
+    (a, ca), (b, cb) = first, second
+    return [
+        "descriptive, not criteria (research plan, section 16.2; the ATR is the one journalled "
+        "with the signal, from 2026-11-20 on):",
+        f"  return in ATR units: {a} {anatomy.describe_atr(ca)}; {b} {anatomy.describe_atr(cb)}",
+        f"  nights and days (log returns): {a} {anatomy.describe_legs(ca)}; {b} "
+        f"{anatomy.describe_legs(cb)}",
+    ]
+
+
 def run_days(
     audit: AuditRepository, now: datetime, candidate: Optional[str] = None
 ) -> tuple[int, int]:
@@ -201,6 +268,7 @@ class CandidateResult:
     verdict: str
     reason: str
     detail: Optional[Detail] = None
+    columns: Optional[tuple[anatomy.Columns, anatomy.Columns]] = None  # candidate, control; a look
 
 
 @dataclass(frozen=True)
@@ -216,13 +284,12 @@ Trade = tuple[pd.Timestamp, float, bool]  # (entry time, net return, still open)
 
 def _trades(
     signals: list[SignalToPlay], bars: MarketBarRepository, settings: Any
-) -> tuple[list[Trade], int]:
-    played = play_out(signals, bars, settings, one_at_a_time=True)
-    trades = [
-        (_utc(t.entry_time), t.pnl_pct, t.exit_reason == "OPEN")
-        for t in sorted(played.trades, key=lambda t: t.entry_time)
-    ]
-    return trades, len(signals)
+) -> tuple[list[Trade], int, list[ShadowTrade]]:
+    played = sorted(
+        play_out(signals, bars, settings, one_at_a_time=True).trades, key=lambda t: t.entry_time
+    )
+    trades = [(_utc(t.entry_time), t.pnl_pct, t.exit_reason == "OPEN") for t in played]
+    return trades, len(signals), played
 
 
 def _mean(values: Sequence[float]) -> float:
@@ -292,23 +359,29 @@ def mature_signals(audit: AuditRepository, now: datetime) -> dict[str, list[Sign
 
 
 def judge_candidates(
-    audit: AuditRepository, bars: MarketBarRepository, settings: Any, now: datetime
+    audit: AuditRepository,
+    bars: MarketBarRepository,
+    settings: Any,
+    now: datetime,
+    daily: Optional[DailyLoader] = None,
 ) -> Judgement:
-    """The judgement of each candidate, or only the counts when it is not time. A look is journalled
-    when taken."""
+    """The judgement of each candidate, or only the counts when it is not time. The looks taken are
+    journalled at the end, once everything they show is computed (`daily` gives the daily bars of
+    the nights; without it, the look shows no nights)."""
     days, broken = run_days(audit, now)
     mature = mature_signals(audit, now)
-    control_trades: list[Trade] = []
     results: list[CandidateResult] = []
-    played: dict[str, tuple[list[Trade], int]] = {}
+    played: dict[str, tuple[list[Trade], int, list[ShadowTrade]]] = {}
+    describe = TradeColumns(audit, now, daily)
+    looks_taken: list[dict[str, Any]] = []
 
-    def play(name: str) -> tuple[list[Trade], int]:
+    def play(name: str) -> tuple[list[Trade], int, list[ShadowTrade]]:
         if name not in played:
             played[name] = _trades(mature.get(name, []), bars, settings)
         return played[name]
 
     for name in RECORDED:
-        trades, signals = play(name)
+        trades, signals, own_played = play(name)
         own_days = days if name in CANDIDATES else run_days(audit, now, name)[0]
         first_t, second_t = LOOK_T[name]
         taken = [
@@ -318,8 +391,15 @@ def judge_candidates(
         ]
         looks = len(taken)
 
-        def said(verdict: str, reason: str, detail: Optional[Detail] = None) -> CandidateResult:
-            return CandidateResult(name, signals, len(trades), looks, verdict, reason, detail)
+        def said(
+            verdict: str,
+            reason: str,
+            detail: Optional[Detail] = None,
+            columns: Optional[tuple[anatomy.Columns, anatomy.Columns]] = None,
+        ) -> CandidateResult:
+            return CandidateResult(
+                name, signals, len(trades), looks, verdict, reason, detail, columns
+            )
 
         if looks >= MAX_LOOKS:
             results.append(
@@ -339,11 +419,11 @@ def judge_candidates(
                 )
             )
             continue
-        control, _ = play(CONTROL)
+        control, _, control_played = play(CONTROL)
         detail = _detail(trades, control)
         verdict, reason = _verdict(detail, first_t if looks == 0 else second_t)
-        audit.record(
-            JUDGEMENT_EVENT,
+        columns = (describe(own_played), describe(control_played))
+        looks_taken.append(
             {
                 "candidate": name,
                 "look": looks + 1,
@@ -354,11 +434,14 @@ def judge_candidates(
                 "difference": detail.difference,
                 "difference_t": detail.difference_t,
                 "daily_t": detail.daily_t,
-            },
-            when=now,
+            }
         )
-        results.append(said(verdict, reason, detail))
-    control_trades, _ = play(CONTROL)
+        results.append(said(verdict, reason, detail, columns))
+    # Only now: a look that broke on the way (e.g. the daily bars could not be fetched) is not taken,
+    # and the command can be run again on the same sample.
+    for look in looks_taken:
+        audit.record(JUDGEMENT_EVENT, look, when=now)
+    control_trades, _, _ = play(CONTROL)
     return Judgement(days, broken, len(control_trades), tuple(results))
 
 
@@ -390,7 +473,16 @@ def format_candidates(j: Judgement) -> str:
                 f"half {_pct(d.halves[1])} (vs control {_pct(d.half_differences[1])}); t of the "
                 f"daily means {d.daily_t:.1f} over {d.days_with_trades} days; {d.open_trades} "
                 "trades still open, valued at the last close",
-                "    This was a LOOK: it is written to the journal and cannot be repeated for the "
-                "same sample.",
             ]
+            if r.columns is not None:
+                lines += [
+                    "    " + line
+                    for line in format_columns(
+                        ("candidate", r.columns[0]), ("control", r.columns[1])
+                    )
+                ]
+            lines.append(
+                "    This was a LOOK: it is written to the journal and cannot be repeated for the "
+                "same sample."
+            )
     return "\n".join(lines)

@@ -17,6 +17,9 @@ live exit) above zero with a paired t of at least PAIRED_T, (3) the same sign in
 in time, for both the mean and the difference, (4) a t of the per-day means of at least DAILY_T. Spread,
 time held, the share still open and the worst trade of both exits are printed but are NOT criteria: if
 the candidate does not earn more but evens out the risk, that is said and is not "helps".
+
+A look also prints the descriptive columns of plan section 16.2 for both exits (return in ATR units,
+nights and days; `research/candidates.py: TradeColumns`), computed before the look is journalled.
 """
 
 import statistics
@@ -29,7 +32,9 @@ import numpy as np
 import pandas as pd
 
 from trading_system.backtest.analysis import t_statistic
+from trading_system.backtest.models import ShadowTrade
 from trading_system.backtest.shadow import SignalToPlay, play_out
+from trading_system.research.anatomy import Columns
 from trading_system.research.candidates import (
     CONTROL,
     DAILY_T,
@@ -39,6 +44,9 @@ from trading_system.research.candidates import (
     MAX_LOOKS,
     MIN_RUN_DAYS,
     MIN_TRADES,
+    DailyLoader,
+    TradeColumns,
+    format_columns,
     mature_signals,
     run_days,
 )
@@ -94,11 +102,15 @@ class AtrJudgement:
     verdict: str
     reason: str
     detail: Optional[Detail] = None
+    columns: Optional[tuple[Columns, Columns]] = None  # live exit, candidate; in a look only
+
+
+Played = tuple[list[ShadowTrade], list[ShadowTrade]]  # the paired trades: live exit, candidate
 
 
 def _pairs(
     signals: list[SignalToPlay], bars: MarketBarRepository, settings: Any
-) -> tuple[list[Pair], int]:
+) -> tuple[list[Pair], int, Played]:
     base = play_out(signals, bars, settings, one_at_a_time=True)
     taken = {t.signal_id for t in base.trades}
     candidate = play_out(
@@ -106,10 +118,13 @@ def _pairs(
     )
     by_id = {t.signal_id: t for t in candidate.trades}
     pairs: list[Pair] = []
+    played: Played = ([], [])
     for fixed in sorted(base.trades, key=lambda t: t.entry_time):
         atr = by_id.get(fixed.signal_id)
         if atr is None:
             continue
+        played[0].append(fixed)
+        played[1].append(atr)
         pairs.append(
             Pair(
                 entry=pd.Timestamp(fixed.entry_time),
@@ -121,7 +136,7 @@ def _pairs(
                 atr_hours=(atr.exit_time - atr.entry_time).total_seconds() / 3600,
             )
         )
-    return pairs, candidate.no_atr
+    return pairs, candidate.no_atr, played
 
 
 def _mean(values: list[float]) -> float:
@@ -189,13 +204,17 @@ def _verdict(detail: Detail, bar: float) -> tuple[str, str]:
 
 
 def judge_atr_exit(
-    audit: AuditRepository, bars: MarketBarRepository, settings: Any, now: datetime
+    audit: AuditRepository,
+    bars: MarketBarRepository,
+    settings: Any,
+    now: datetime,
+    daily: Optional[DailyLoader] = None,
 ) -> AtrJudgement:
     """The judgement of the ATR exit, or only the counts when it is not time. A look is journalled
-    when taken."""
+    when taken, once everything it shows is computed (`daily`: the daily bars of the nights)."""
     days, _ = run_days(audit, now)
     signals = mature_signals(audit, now).get(CONTROL, [])
-    pairs, no_atr = _pairs(signals, bars, settings)
+    pairs, no_atr, played = _pairs(signals, bars, settings)
     taken = [
         d
         for _, d in audit.events(JUDGEMENT_EVENT, EPOCH, now + timedelta(days=1))
@@ -203,8 +222,15 @@ def judge_atr_exit(
     ]
     looks = len(taken)
 
-    def said(verdict: str, reason: str, detail: Optional[Detail] = None) -> AtrJudgement:
-        return AtrJudgement(days, len(signals), len(pairs), no_atr, looks, verdict, reason, detail)
+    def said(
+        verdict: str,
+        reason: str,
+        detail: Optional[Detail] = None,
+        columns: Optional[tuple[Columns, Columns]] = None,
+    ) -> AtrJudgement:
+        return AtrJudgement(
+            days, len(signals), len(pairs), no_atr, looks, verdict, reason, detail, columns
+        )
 
     if looks >= MAX_LOOKS:
         return said("no more looks", f"{looks} looks were taken; the rules allow {MAX_LOOKS}")
@@ -217,6 +243,8 @@ def judge_atr_exit(
         )
     detail = _detail(pairs)
     verdict, reason = _verdict(detail, FIRST_LOOK_T if looks == 0 else SECOND_LOOK_T)
+    describe = TradeColumns(audit, now, daily)
+    columns = (describe(played[0]), describe(played[1]))  # before the look is journalled
     audit.record(
         JUDGEMENT_EVENT,
         {
@@ -232,7 +260,7 @@ def judge_atr_exit(
         },
         when=now,
     )
-    return said(verdict, reason, detail)
+    return said(verdict, reason, detail, columns)
 
 
 def _pct(value: float) -> str:
@@ -262,7 +290,14 @@ def format_atr_exit(j: AtrJudgement) -> str:
             f"{d.spread[1] * 100:.2f}% candidate; median hours held {d.median_hours[0]:.0f} / "
             f"{d.median_hours[1]:.0f}; still open {d.still_open[0]:.0%} / {d.still_open[1]:.0%}; "
             f"worst trade {_pct(d.worst[0])} / {_pct(d.worst[1])}",
-            "  This was a LOOK: it is written to the journal and cannot be repeated for the same "
-            "sample.",
         ]
+        if j.columns is not None:
+            lines += [
+                "  " + line
+                for line in format_columns(("live exit", j.columns[0]), ("candidate", j.columns[1]))
+            ]
+        lines.append(
+            "  This was a LOOK: it is written to the journal and cannot be repeated for the same "
+            "sample."
+        )
     return "\n".join(lines)

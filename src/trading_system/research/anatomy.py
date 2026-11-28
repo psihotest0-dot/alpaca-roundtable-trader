@@ -2,7 +2,8 @@
 
 Pure arithmetic over closed round trips: the R of the plan, the R in units of the stock's own ATR, the
 split of the price move into the nights and the rest (the days), and the closed list of five splits of
-section 16.3. Nothing here reads a network or a database; `research/paper_report.py` gathers the facts.
+section 16.3. Nothing here reads a network or a database; `research/paper_report.py` gathers the facts
+for `paper-report`, and `research/candidates.py` for the descriptive columns of `judge-candidates`.
 
 What the numbers are NOT: they are not a test of profit. `paper3`'s fills are the best-quote fills of
 Alpaca's paper account (no impact, no queue), so they say how this path works, not what it costs.
@@ -174,6 +175,58 @@ def leg_split(trade: Trade, daily: pd.DataFrame) -> Optional[tuple[float, float]
     return nights, trade.log_return - nights
 
 
+@dataclass(frozen=True)
+class Columns:
+    """The descriptive columns of section 16.2 over a set of trades: the mean return in ATR units and
+    the split into nights and days. One definition for `paper-report` and `judge-candidates`."""
+
+    trades: int
+    atr_trades: int  # with an ATR on record (a signal_context with atr_pct)
+    mean_r_atr: Optional[float]
+    leg_trades: int  # with a daily bar for every day the trade spanned
+    mean_nights_pct: Optional[float]  # mean log return a trade, in percent
+    mean_days_pct: Optional[float]
+    slept: int  # of the leg_trades, those held over at least one night
+
+
+def columns(trades: Sequence[Trade], daily: Optional[Mapping[str, pd.DataFrame]]) -> Columns:
+    """`daily`: the daily bars by symbol (`open` and `close` by New York date), or None when none were
+    fetched. A trade without an ATR, or without the daily bars it needs, is left out of that column
+    and only counted, never filled in."""
+    atr_values = [v for v in (r_atr(t) for t in trades) if v is not None]
+    legs: list[tuple[Trade, tuple[float, float]]] = []
+    for trade in trades:
+        if daily and trade.symbol in daily:
+            split = leg_split(trade, daily[trade.symbol])
+            if split is not None:
+                legs.append((trade, split))
+    return Columns(
+        trades=len(trades),
+        atr_trades=len(atr_values),
+        mean_r_atr=mean(atr_values) if atr_values else None,
+        leg_trades=len(legs),
+        mean_nights_pct=mean(s[0] for _, s in legs) * 100 if legs else None,
+        mean_days_pct=mean(s[1] for _, s in legs) * 100 if legs else None,
+        slept=sum(1 for t, _ in legs if t.exit_time.astimezone(MARKET_TZ).date() > t.entry_day),
+    )
+
+
+def describe_atr(c: Columns) -> str:
+    if c.mean_r_atr is None:
+        return f"no ATR on record (0 of {c.trades} trades)"
+    return f"{c.mean_r_atr:+.3f} over {c.atr_trades} of {c.trades} trades"
+
+
+def describe_legs(c: Columns) -> str:
+    if c.mean_nights_pct is None or c.mean_days_pct is None:
+        return f"no daily bars for any of the {c.trades} trades"
+    return (
+        f"nights {c.mean_nights_pct:+.3f} % and days {c.mean_days_pct:+.3f} % a trade over "
+        f"{c.leg_trades} of {c.trades} trades, {_share(c.slept, c.leg_trades)} slept at least one "
+        "night"
+    )
+
+
 # --------------------------------------------------------------------------- the splits
 
 SPLITS: dict[str, Callable[[Trade], Optional[bool]]] = {
@@ -328,33 +381,24 @@ def format_report(report: Report) -> str:
         return "\n".join(lines)
 
     r_values = [v for v in (r_plan(t) for t in trades) if v is not None]
-    atr_values = [v for v in (r_atr(t) for t in trades) if v is not None]
+    c = columns(trades, report.daily)
     if r_values:
         lines.append(
             f"  result: mean R of the plan {mean(r_values):+.3f} over {len(r_values)} trades"
             + (
-                f"; mean return in ATR units {mean(atr_values):+.3f} over {len(atr_values)}"
-                if atr_values
+                f"; mean return in ATR units {c.mean_r_atr:+.3f} over {c.atr_trades}"
+                if c.mean_r_atr is not None
                 else ""
             )
         )
     else:
         lines.append("  result: no closed trade has its planned stop on record, so there is no R")
-    if report.daily:
-        splits = [
-            (t, leg_split(t, report.daily[t.symbol])) for t in trades if t.symbol in report.daily
-        ]
-        usable = [(t, s) for t, s in splits if s is not None]
-        if usable:
-            nights = mean(s[0] for _, s in usable) * 100
-            days = mean(s[1] for _, s in usable) * 100
-            slept = sum(
-                1 for t, _ in usable if t.exit_time.astimezone(MARKET_TZ).date() > t.entry_day
-            )
-            lines.append(
-                f"  nights {nights:+.3f} % and days {days:+.3f} % a trade (log returns, {len(usable)} "
-                f"trades); {_share(slept, len(usable))} slept at least one night"
-            )
+    if c.mean_nights_pct is not None and c.mean_days_pct is not None:
+        lines.append(
+            f"  nights {c.mean_nights_pct:+.3f} % and days {c.mean_days_pct:+.3f} % a trade (log "
+            f"returns, {c.leg_trades} trades); {_share(c.slept, c.leg_trades)} slept at least one "
+            "night"
+        )
     lines.append("  the five splits of section 16.3 (mean R of each side; the unit is the day):")
     for name in SPLITS:
         s = run_split(name, trades)

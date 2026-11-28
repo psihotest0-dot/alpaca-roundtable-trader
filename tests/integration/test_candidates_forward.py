@@ -2,13 +2,16 @@
 look per sample, the four conditions of docs/strategy-research-plan.md section 12.1 -- on signals and
 bars made up with a known truth. The recording side is tested with the observer (test_oracle_observer.py)."""
 
+import math
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any
+from statistics import mean
+from typing import Any, Iterable
 from unittest.mock import patch
 
 import pandas as pd
 import pytest
+from alpaca.data.timeframe import TimeFrame
 
 from tests.fixtures.sessions import weekday_open
 from trading_system.backtest.shadow import SignalToPlay, play_out
@@ -27,6 +30,7 @@ from trading_system.research.candidates import (
     journal_signal,
     judge_candidates,
 )
+from trading_system.research.context import SIGNAL_CONTEXT
 from trading_system.storage.repositories import AuditRepository
 from trading_system.storage.research import open_observe_store
 
@@ -501,6 +505,132 @@ def test_between_the_looks_there_are_only_counts(
     assert r.verdict == "no verdict" and "need 20" in r.reason
 
 
+# ------------------------------------------------------- the descriptive columns of a look
+
+
+def _closed(i: int) -> datetime:
+    """The signal bar of the i-th signal `World.fill` makes (its symbol is S{i + 1:04d})."""
+    return BASE + timedelta(days=i % DAYS, minutes=15 * (i // DAYS))
+
+
+def _context(world: World, symbol: str, closed: datetime, atr_pct: float, source: str) -> None:
+    world.audit.record(
+        SIGNAL_CONTEXT,
+        {
+            "symbol": symbol,
+            "closed_bar": pd.Timestamp(closed).isoformat(),
+            "source": source,
+            "atr_pct": atr_pct,
+        },
+        when=closed + timedelta(minutes=2),
+    )
+
+
+class Daily:
+    """A stand-in for the daily SIP bars: every calendar day closes at 100 and the next opens at 101,
+    so each night is ln(1.01). S0001 has no daily bars at all. Fails on the call `fail_on` (1-based)."""
+
+    def __init__(self, fail_on: int | None = None) -> None:
+        self.calls: list[list[str]] = []
+        self.fail_on = fail_on
+
+    def __call__(self, symbols: Iterable[str], start: datetime) -> dict[str, pd.DataFrame]:
+        self.calls.append(list(symbols))
+        if self.fail_on == len(self.calls):
+            raise ConnectionError("the daily bars could not be fetched")
+        days = pd.date_range(start.date(), NOW.date(), freq="D")
+        frame = pd.DataFrame({"open": 101.0, "close": 100.0}, index=days)
+        return {s: frame for s in self.calls[-1] if s != "S0001"}
+
+
+NIGHT_PCT = math.log(1.01) * 100
+
+
+def test_a_look_shows_the_return_in_atr_units_by_the_signals_own_context_and_the_nights(
+    world: World,
+) -> None:
+    world.fill()
+    world.run_days()
+    for i in range(60):  # a context for the first 60 of the candidate's 150 signals, ATR 2 %
+        symbol = f"S{i + 1:04d}"
+        _context(world, symbol, _closed(i), 2.0, f"candidate:{LATE}")
+        # a later duplicate of the same bar and the context of another bar are not used
+        _context(world, symbol, _closed(i), 50.0, "observer")
+        _context(world, symbol, _closed(i) + timedelta(minutes=15), 50.0, "observer")
+    played = play_out(
+        [SignalToPlay(f"x{i}", f"S{i + 1:04d}", pd.Timestamp(_closed(i)), LATE) for i in range(60)],
+        world.store,
+        world.settings,
+    ).trades
+    expected = mean((float(t.exit_price) / float(t.entry_price) - 1) * 100 / 2.0 for t in played)
+
+    j = judge_candidates(world.audit, world.store, world.settings, NOW, Daily())
+
+    r = _result(j)
+    assert r.verdict == "helps" and r.columns is not None
+    own, control = r.columns
+    assert (own.trades, own.atr_trades) == (MIN_TRADES, 60)
+    assert own.mean_r_atr == pytest.approx(expected, rel=1e-9) and 1.0 < expected < 1.5
+    # the control took the same 60 signals (and 150 of its own, without a context)
+    assert (control.trades, control.atr_trades) == (2 * MIN_TRADES, 60)
+    # every trade sleeps one night (entered after midnight, valued at the last bar the next morning)
+    assert (own.leg_trades, own.slept) == (MIN_TRADES - 1, MIN_TRADES - 1)  # S0001: no daily bars
+    assert own.mean_nights_pct == pytest.approx(NIGHT_PCT)
+    text = format_candidates(j)
+    assert f"return in ATR units: candidate {expected:+.3f} over 60 of {MIN_TRADES} trades" in text
+    assert f"nights and days (log returns): candidate nights {NIGHT_PCT:+.3f} %" in text
+    assert "descriptive, not criteria" in text and "control nights" in text
+    assert text.index("descriptive") < text.index("This was a LOOK")
+
+
+def test_below_the_minimum_no_daily_bar_is_fetched_and_no_column_is_shown(world: World) -> None:
+    world.fill(trades=MIN_TRADES - 1)
+    world.run_days()
+    daily = Daily()
+
+    j = judge_candidates(world.audit, world.store, world.settings, NOW, daily)
+
+    assert daily.calls == [] and all(r.columns is None for r in j.results)
+    assert "descriptive" not in format_candidates(j)
+
+
+def test_a_look_whose_daily_bars_cannot_be_fetched_is_not_taken_and_can_be_taken_later(
+    world: World,
+) -> None:
+    DIP = "dip_in_uptrend"
+    for candidate in (LATE, DIP):
+        world.fill(candidate)
+    for day in range(DAYS):
+        world.audit.record(
+            CYCLE_EVENT, {"bar_start": "x", "errors": 0, DIP: 1}, when=BASE + timedelta(days=day)
+        )
+
+    # the first candidate's columns are fetched (calls 1 and 2), the second's fail (call 3): the
+    # first candidate's look must not be journalled either
+    with pytest.raises(ConnectionError):
+        judge_candidates(world.audit, world.store, world.settings, NOW, Daily(fail_on=3))
+    assert world.looks() == []
+
+    j = judge_candidates(world.audit, world.store, world.settings, NOW, Daily())
+    assert {d["candidate"] for d in world.looks()} == {LATE, DIP}
+    assert _result(j, LATE).columns is not None and _result(j, DIP).columns is not None
+
+
+def test_without_daily_bars_a_look_shows_the_atr_column_and_says_there_are_no_nights(
+    world: World,
+) -> None:
+    world.fill()
+    world.run_days()
+
+    j = world.judge()  # no daily loader given
+
+    r = _result(j)
+    assert r.columns is not None and r.columns[0].leg_trades == 0
+    text = format_candidates(j)
+    assert f"candidate no daily bars for any of the {MIN_TRADES} trades" in text
+    assert f"candidate no ATR on record (0 of {MIN_TRADES} trades)" in text
+
+
 # ------------------------------------------------------------------------------ the command
 
 
@@ -518,10 +648,60 @@ def test_the_command_prints_the_counts(
         observe_database_url=f"sqlite:///{(tmp_path / 'observe.db').as_posix()}"
     )
 
-    with patch("trading_system.cli.Settings", return_value=settings):
+    no_client = AssertionError("below the minimum no data client is made")
+    with (
+        patch("trading_system.cli.Settings", return_value=settings),
+        patch("trading_system.data.alpaca_data.AlpacaData", side_effect=no_client),
+    ):
         assert main(["judge-candidates"]) == 0
 
     out = capsys.readouterr().out
     assert "trading days run: 3 (need 40)" in out
     assert f"{LATE}: 5 mature signals, 5 trades; looks taken 0 of 2" in out
     assert "verdict: no verdict" in out and "Nothing is computed below the minimum" in out
+
+
+def test_the_command_fetches_the_daily_sip_bars_for_a_look(
+    world: World,
+    make_settings: Any,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(module, "MIN_TRADES", 5)
+    monkeypatch.setattr(module, "MIN_RUN_DAYS", 3)
+    real_now = datetime.now(UTC)
+    for i in range(5):
+        world.signal(
+            (LATE, CONTROL), day=0, growth=0.0002, closed_at=real_now - timedelta(days=20 + i)
+        )
+    world.run_days(3, start=real_now - timedelta(days=25))
+    settings = make_settings(
+        observe_database_url=f"sqlite:///{(tmp_path / 'observe.db').as_posix()}"
+    )
+    asked: list[tuple[Any, Any]] = []
+
+    class Data:
+        """Alpaca's data client: daily bars at midnight New York time, every night ln(1.01)."""
+
+        def __init__(self, given: Any) -> None:
+            assert given is settings
+
+        def fetch_bars_bulk(
+            self, symbols: Any, timeframe: Any, start: Any, end: Any, feed: Any = None
+        ) -> Any:
+            asked.append((timeframe, feed))
+            index = pd.date_range(start.date(), end.date(), freq="D", tz="America/New_York")
+            frame = pd.DataFrame({"open": 101.0, "close": 100.0}, index=index.tz_convert("UTC"))
+            return {s: frame for s in symbols}
+
+    with (
+        patch("trading_system.cli.Settings", return_value=settings),
+        patch("trading_system.data.alpaca_data.AlpacaData", Data),
+    ):
+        assert main(["judge-candidates"]) == 0
+
+    out = capsys.readouterr().out
+    assert f"{LATE}: 5 mature signals, 5 trades; looks taken 0 of 2" in out
+    assert f"candidate nights {NIGHT_PCT:+.3f} %" in out and "over 5 of 5 trades" in out
+    assert asked and all(feed == "sip" and str(tf) == str(TimeFrame.Day) for tf, feed in asked)

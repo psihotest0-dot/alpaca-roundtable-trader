@@ -34,6 +34,7 @@ from trading_system.research.candidates import (
     MIN_TRADES,
     journal_signal,
 )
+from trading_system.research.context import SIGNAL_CONTEXT
 from trading_system.storage.repositories import AuditRepository
 from trading_system.storage.research import open_observe_store
 
@@ -304,6 +305,68 @@ def test_the_trades_are_those_of_the_live_exit_one_open_trade_per_symbol(
     j = world.judge()
 
     assert j.signals == 2 and j.pairs == 1
+
+
+class Daily:
+    """A stand-in for the daily SIP bars: one row a calendar day. Fails on the first call if told to."""
+
+    def __init__(self, fail: bool = False) -> None:
+        self.calls = 0
+        self.fail = fail
+
+    def __call__(self, symbols: Any, start: datetime) -> dict[str, pd.DataFrame]:
+        self.calls += 1
+        if self.fail:
+            raise ConnectionError("the daily bars could not be fetched")
+        days = pd.date_range(start.date(), NOW.date(), freq="D")
+        frame = pd.DataFrame({"open": 100.0, "close": 100.0}, index=days)
+        return {s: frame for s in symbols}
+
+
+def test_a_look_shows_the_descriptive_columns_of_both_exits(world: World, small: None) -> None:
+    world.fill(GOOD, 12, days=12)
+    world.run_days()
+    for i in range(6):  # a context (ATR 1 %) for the first six signals only
+        world.audit.record(
+            SIGNAL_CONTEXT,
+            {
+                "symbol": f"S{i + 1:04d}",
+                "closed_bar": session_bar(BASE, i, 0).isoformat(),
+                "atr_pct": 1.0,
+            },
+            when=NOW,
+        )
+
+    j = judge_atr_exit(world.audit, world.store, world.settings, NOW, Daily())
+
+    assert j.verdict == "helps" and j.columns is not None
+    live, candidate = j.columns
+    assert (live.trades, live.atr_trades) == (candidate.trades, candidate.atr_trades) == (12, 6)
+    # the live exit takes about +5 %, the candidate rides on: in ATR units (1 %) about 5 and more
+    assert live.mean_r_atr is not None and candidate.mean_r_atr is not None
+    assert 4.5 < live.mean_r_atr < candidate.mean_r_atr
+    # every trade is closed on its entry day: no night
+    assert (live.leg_trades, live.slept, live.mean_nights_pct) == (12, 0, 0.0)
+    text = format_atr_exit(j)
+    assert "return in ATR units: live exit +" in text and "; candidate +" in text
+    assert text.index("descriptive, not criteria") < text.index("This was a LOOK")
+
+
+def test_an_atr_look_whose_daily_bars_cannot_be_fetched_is_not_taken(
+    world: World, small: None
+) -> None:
+    world.fill(GOOD, 12, days=12)
+    world.run_days()
+
+    with pytest.raises(ConnectionError):
+        judge_atr_exit(world.audit, world.store, world.settings, NOW, Daily(fail=True))
+    assert world.looks() == []
+
+    below = Daily()
+    assert judge_atr_exit(world.audit, world.store, world.settings, NOW, below).columns is not None
+    assert len(world.looks()) == 1
+    again = judge_atr_exit(world.audit, world.store, world.settings, NOW, below)
+    assert again.columns is None and below.calls == 2  # no look, no fetch
 
 
 def test_signals_younger_than_two_weeks_are_left_out(world: World, small: None) -> None:
