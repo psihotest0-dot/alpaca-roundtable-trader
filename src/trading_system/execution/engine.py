@@ -295,9 +295,10 @@ class ExecutionEngine:
     def cancel_bracket_order(self, client_order_id: str) -> None:
         """
         Cancels a bracket order.
-        Alpaca behavior: When a parent limit order in a bracket is partially filled,
-        the child orders (take-profit and stop-loss) are created for the executed quantity.
-        If the parent is subsequently cancelled, the children remain active for the filled amount.
+        Alpaca behavior, seen on a real paper order (CIFR, 2026-12-04): cancelling the parent of
+        a PARTIALLY FILLED bracket cancels its stop and take-profit legs too, for the whole
+        quantity. The shares already bought are then left without a stop, which
+        `emergency_check_unprotected_positions` mends (see `_restore_protection`).
         """
         with self._lock:
             if self.is_dry_run:
@@ -315,7 +316,8 @@ class ExecutionEngine:
                 # Check partial fill safety
                 if alpaca_order.status == "partially_filled":
                     logger.info(
-                        f"Order {client_order_id} is partially filled. Canceling parent will leave children active for filled quantity."
+                        f"Order {client_order_id} is partially filled. Cancelling the parent cancels "
+                        "its legs too; the shares bought get their own stop afterwards."
                     )
 
                 self.broker.cancel_order_by_id(str(alpaca_order.id))
@@ -326,10 +328,10 @@ class ExecutionEngine:
         """Cancels open entries older than `max_age_minutes`, and a PARTIALLY FILLED entry at once.
 
         A bracket's stop and target wait (`held`) until the entry has filled completely, so while
-        it is partly filled the shares bought have no stop. Cancelling the rest makes Alpaca work
-        the legs for the filled shares (see cancel_bracket_order); the position is smaller than
-        planned and protected (2026-11-27, code review; before, the protection check halted all
-        trading until resume-entries)."""
+        it is partly filled the shares bought have no stop. Cancelling the rest ends the wait, but
+        Alpaca cancels the legs with it (seen 2026-12-04, CIFR; the 2026-11-27 belief that it
+        works them for the shares bought was wrong). The next protection check therefore puts an
+        OCO exit (the same stop and target) on the shares bought: `_restore_protection`."""
         try:
             open_orders = self.broker.get_open_orders()
             now = self._clock()
@@ -365,6 +367,7 @@ class ExecutionEngine:
             gaps = self.unprotected_positions(positions, open_orders)
             # Never raises; the alarm and the halt below are as they were.
             metrics.protection_checked(len(gaps))
+            gaps = self._restore_protection(gaps)
             unprotected = self._not_waited_on(gaps, open_orders)
             if not unprotected:
                 return
@@ -388,6 +391,98 @@ class ExecutionEngine:
                 self._emergency_close(gap)
         except Exception as e:
             logger.error(f"Failed during emergency check: {e}")
+
+    def _restore_protection(self, gaps: list["UnprotectedPosition"]) -> list["UnprotectedPosition"]:
+        """Puts an OCO exit on the shares of a long position that a cancelled, partially filled
+        bracket of ours left without a stop, and returns the gaps that remain.
+
+        When Alpaca cancels the rest of a partially filled entry it cancels the stop and target
+        legs too (CIFR, 2026-12-04: 4121 shares unprotected for two days, trading halted). The
+        remedy is a GTC OCO sell for the shares bought, at the stop and target of the cancelled
+        bracket. Its client_order_id is derived from the entry's, so a second try cannot place a
+        second exit. Anything that does not match (another source of the shares, fractional
+        shares, no prices, a failed order) stays a gap and halts as before."""
+        remaining = []
+        for gap in gaps:
+            try:
+                restored = self._restore_after_partial_fill(gap)
+            except Exception as e:
+                logger.error(f"Could not restore the protection of {gap.symbol}: {e}")
+                restored = False
+            if not restored:
+                remaining.append(gap)
+        return remaining
+
+    def _restore_after_partial_fill(self, gap: "UnprotectedPosition") -> bool:
+        if gap.quantity <= 0:
+            return False
+        entry = self._cancelled_partial_entry(gap.symbol)
+        if entry is None:
+            return False
+        parent, stop_price, target_price = entry
+        quantity = min(gap.quantity - gap.covered, _filled(parent))
+        if quantity <= 0 or quantity != quantity.to_integral_value():
+            return False  # GTC exits need whole shares
+        if self.is_dry_run:
+            logger.critical(f"[DRY-RUN] Would put an OCO exit on {quantity} {gap.symbol}")
+            return False
+        from alpaca.trading.requests import LimitOrderRequest
+
+        request = LimitOrderRequest(
+            symbol=gap.symbol,
+            qty=int(quantity),
+            side=AlpacaOrderSide.SELL,
+            time_in_force=TimeInForce.GTC,
+            order_class=OrderClass.OCO,
+            limit_price=target_price,
+            take_profit=TakeProfitRequest(limit_price=target_price),
+            stop_loss=StopLossRequest(stop_price=stop_price),
+            client_order_id=f"restore_{parent.client_order_id}",
+        )
+        placed = self.broker.submit_order(request)
+        logger.critical(
+            f"{gap.symbol}: {quantity} shares from a partially filled entry were left without "
+            f"a stop when its legs were cancelled; placed an OCO exit (stop {stop_price}, "
+            f"target {target_price})."
+        )
+        try:
+            self.store_broker_order(placed)
+        except Exception as e:
+            logger.error(f"The restored exit of {gap.symbol} was placed but not saved: {e}")
+        return True
+
+    def _cancelled_partial_entry(self, symbol: str) -> Optional[tuple[Any, float, float]]:
+        """The latest buy bracket of `symbol` that bought shares: if it is cancelled with every
+        leg ended, it and the stop and target prices of its legs; otherwise None."""
+        bought = [
+            o for o in self._recent_orders_of(symbol) if _text(o.side) == "buy" and _filled(o) > 0
+        ]
+        if not bought:
+            return None
+        parent = max(
+            bought,
+            key=lambda o: (
+                getattr(o, "created_at", None)
+                or datetime.datetime.min.replace(tzinfo=datetime.timezone.utc)
+            ),
+        )
+        if _text(parent.status) not in ("canceled", "expired"):
+            return None
+        legs = list(_with_legs(getattr(parent, "legs", None) or []))
+        if len(legs) < 2 or any(_text(leg.status) in _LIVE_BRACKET_STOP_STATUSES for leg in legs):
+            return None  # no bracket, or a leg still has a chance to work
+        stop = next((leg.stop_price for leg in legs if _is_stop(leg, "sell")), None)
+        target = next(
+            (
+                leg.limit_price
+                for leg in legs
+                if _text(leg.type) == "limit" and _text(leg.side) == "sell"
+            ),
+            None,
+        )
+        if stop in (None, "") or target in (None, "") or float(stop) >= float(target):
+            return None
+        return parent, float(stop), float(target)
 
     def _not_waited_on(
         self, gaps: list["UnprotectedPosition"], open_orders: list[Any]
@@ -519,8 +614,10 @@ def _is_stop(order: Any, closing_side: str) -> bool:
 
 
 def _bracket_stop_quantity(orders: Iterable[Any], symbol: str, closing_side: str) -> Decimal:
-    """Shares protected by the stop legs of brackets whose entry has filled completely, or was
-    cancelled after a partial fill (Alpaca then works the legs for the shares bought).
+    """Shares protected by the stop legs of brackets whose entry has filled completely, of an
+    OCO exit that is working (its take-profit is the parent, its stop leg `held`), or of a
+    bracket cancelled after a partial fill whose legs still work (Alpaca does not keep them,
+    seen 2026-12-04; `_restore_protection` puts an OCO exit there instead).
 
     For a cancelled entry a `held` stop counts only beside a working take-profit leg (the OCO
     pair, as seen for a filled entry); an active stop counts by itself. Legs in any other state
@@ -532,6 +629,8 @@ def _bracket_stop_quantity(orders: Iterable[Any], symbol: str, closing_side: str
         status = _text(parent.status)
         legs = list(_with_legs(getattr(parent, "legs", None) or []))
         if status == "filled":
+            live = _LIVE_BRACKET_STOP_STATUSES
+        elif _text(getattr(parent, "order_class", None)) == "oco" and status in _ACTIVE_STATUSES:
             live = _LIVE_BRACKET_STOP_STATUSES
         elif status in ("canceled", "expired") and _filled(parent) > 0:
             pair_works = any(

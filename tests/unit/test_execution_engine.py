@@ -733,8 +733,9 @@ def test_a_check_that_cannot_read_the_broker_does_not_look_like_a_clean_one(engi
 
 # --- a partially filled entry (2026-11-27, code review) ------------------------------------
 # While a bracket entry has filled only in part its legs wait (`held`): the shares bought have no
-# stop. The rest of the entry is cancelled at once, Alpaca then works the legs for the filled
-# shares, and the protection check waits for them for PARTIAL_FILL_GRACE instead of halting.
+# stop. The rest of the entry is cancelled at once. Alpaca then cancels the legs too (CIFR,
+# 2026-12-04), so the protection check puts an OCO exit on the shares bought; it waits for
+# PARTIAL_FILL_GRACE instead of halting when that does not apply.
 
 NOW = datetime.datetime(2026, 11, 25, 15, 0, tzinfo=datetime.timezone.utc)
 
@@ -889,3 +890,135 @@ def test_other_states_of_a_cancelled_entry_do_not_protect(stop_status, take_prof
 
     (gap,) = find_unprotected_positions([_position("AAA", 4)], [], lambda _s: [cancelled])
     assert gap.covered == Decimal(0)
+
+
+# --- the legs go with the cancelled entry (CIFR, 2026-12-04) --------------------------------
+
+
+def _dead_bracket(symbol="AAA", *, filled=4, stop="6.93", target="7.58", leg_status="canceled"):
+    """The entry as Alpaca returned it for CIFR: cancelled, filled in part, both legs cancelled."""
+    legs = [
+        _order(
+            symbol, AlpacaOrderSide.SELL, AlpacaOrderType.LIMIT, AlpacaOrderStatus(leg_status), 10
+        ),
+        _order(
+            symbol, AlpacaOrderSide.SELL, AlpacaOrderType.STOP, AlpacaOrderStatus(leg_status), 10
+        ),
+    ]
+    legs[0].limit_price = target
+    legs[1].stop_price = stop
+    return _entry(symbol, AlpacaOrderStatus.CANCELED, filled=filled, legs=legs)
+
+
+def _unprotected_with(mock_broker, recent, qty=4):
+    mock_broker.get_positions.return_value = [_position("AAA", qty)]
+    mock_broker.get_open_orders.return_value = []
+    mock_broker.get_recent_orders_for_symbol.return_value = recent
+
+
+def test_shares_whose_entry_lost_its_legs_get_an_oco_exit_and_nothing_halts(
+    clocked, mock_broker, mock_state_repo
+):
+    engine, _ = clocked
+    _unprotected_with(mock_broker, [_dead_bracket()])
+
+    engine.emergency_check_unprotected_positions()
+
+    (request,) = [c.args[0] for c in mock_broker.submit_order.call_args_list]
+    assert (request.symbol, request.qty, request.side) == ("AAA", 4, AlpacaOrderSide.SELL)
+    assert request.order_class.value == "oco"
+    assert request.time_in_force == TimeInForce.GTC
+    assert request.take_profit.limit_price == 7.58
+    assert request.stop_loss.stop_price == 6.93
+    assert request.client_order_id == "restore_exec_AAA"
+    assert not _halted(mock_state_repo)
+
+
+def test_a_working_oco_exit_protects_its_shares():
+    oco = _order(
+        "AAA",
+        AlpacaOrderSide.SELL,
+        AlpacaOrderType.LIMIT,
+        AlpacaOrderStatus.ACCEPTED,
+        4,
+        legs=[_stop("AAA", 4, status=AlpacaOrderStatus.HELD)],
+    )
+    oco.order_class = "oco"
+
+    assert find_unprotected_positions([_position("AAA", 4)], [oco], lambda _s: [oco]) == []
+
+
+def test_a_cancelled_oco_exit_protects_nothing():
+    oco = _order(
+        "AAA",
+        AlpacaOrderSide.SELL,
+        AlpacaOrderType.LIMIT,
+        AlpacaOrderStatus.CANCELED,
+        4,
+        legs=[_stop("AAA", 4, status=AlpacaOrderStatus.CANCELED)],
+    )
+    oco.order_class = "oco"
+
+    assert len(find_unprotected_positions([_position("AAA", 4)], [], lambda _s: [oco])) == 1
+
+
+def test_only_the_shares_of_the_cancelled_entry_get_the_exit(clocked, mock_broker):
+    engine, _ = clocked
+    _unprotected_with(mock_broker, [_dead_bracket(filled=3)], qty=10)
+
+    engine.emergency_check_unprotected_positions()
+
+    assert mock_broker.submit_order.call_args.args[0].qty == 3
+
+
+@pytest.mark.parametrize(
+    "recent, qty",
+    [
+        ([], 4),  # shares from nowhere we know
+        ([_dead_bracket(leg_status="held")], 4),  # the legs may still work
+        ([_dead_bracket(stop=None)], 4),  # no price to copy
+        ([_dead_bracket(stop="7.9")], 4),  # stop above the target: not a bracket we made
+        ([_dead_bracket(filled=0)], 4),  # nothing was bought
+        ([_dead_bracket(filled="4.5")], 4.5),  # a GTC exit needs whole shares
+    ],
+)
+def test_a_gap_that_does_not_match_is_not_mended_and_halts(
+    clocked, mock_broker, mock_state_repo, recent, qty
+):
+    engine, _ = clocked
+    _unprotected_with(mock_broker, recent, qty=qty)
+
+    engine.emergency_check_unprotected_positions()
+
+    mock_broker.submit_order.assert_not_called()
+    assert _halted(mock_state_repo)
+
+
+def test_a_failed_exit_order_still_halts(clocked, mock_broker, mock_state_repo):
+    engine, _ = clocked
+    _unprotected_with(mock_broker, [_dead_bracket()])
+    mock_broker.submit_order.side_effect = _api_error(422)
+
+    engine.emergency_check_unprotected_positions()
+
+    assert _halted(mock_state_repo)
+
+
+def test_in_dry_run_no_exit_is_sent(mock_broker, mock_order_repo, mock_state_repo, settings):
+    engine = ExecutionEngine(
+        mock_broker, mock_order_repo, mock_state_repo, settings, is_dry_run=True
+    )
+    _unprotected_with(mock_broker, [_dead_bracket()])
+
+    engine.emergency_check_unprotected_positions()
+
+    mock_broker.submit_order.assert_not_called()
+
+
+def test_a_short_position_is_not_given_a_sell_exit(clocked, mock_broker):
+    engine, _ = clocked
+    _unprotected_with(mock_broker, [_dead_bracket()], qty=-4)
+
+    engine.emergency_check_unprotected_positions()
+
+    mock_broker.submit_order.assert_not_called()
