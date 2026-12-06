@@ -1077,6 +1077,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 format_candidates,
                 judge_candidates,
             )
+            from trading_system.research.overlays import format_overlays, judge_overlays
             from trading_system.research.paper_report import DailyBars
             from trading_system.storage.database import get_engine, get_session_factory
             from trading_system.storage.repositories import AuditRepository
@@ -1104,6 +1105,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             print(format_candidates(judge_candidates(audit, candle_store, settings, now, daily)))
             print()
             print(format_atr_exit(judge_atr_exit(audit, candle_store, settings, now, daily)))
+            print()
+            print(format_overlays(judge_overlays(audit, candle_store, settings, now)))
             return 0
         except Exception as e:
             print(f"judge-candidates error: {type(e).__name__}: {e}")

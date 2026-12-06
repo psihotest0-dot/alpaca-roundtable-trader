@@ -474,5 +474,6 @@ def test_the_command_prints_both_judges(
     assert "The candidates run forward in time" in out
     assert "The ATR exit candidate (trend_cross_atr_exit: stop 6 ATR, target 7.5 ATR)" in out
     assert "3 mature control signals, 3 paired trades" in out
-    # three candidates of 12.1 and section 14, and the ATR block
-    assert out.count("Nothing is computed below the minimum") == 4
+    # three candidates of 12.1 and section 14, the ATR block, and the three of section 17
+    assert out.count("Nothing is computed below the minimum") == 7
+    assert "Variants 21 to 23 (plan section 17)" in out
