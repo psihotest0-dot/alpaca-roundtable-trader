@@ -172,3 +172,75 @@ def test_the_backup_command_reports_a_failure_with_a_nonzero_exit(
 
     assert code == 1
     assert "Backup FAILED" in capsys.readouterr().out
+
+
+def test_two_databases_share_the_folder_and_each_keeps_its_own_newest(tmp_path: Path) -> None:
+    """paper3.db is archived next to trading.db (2026-12-12): pruning one name never touches the
+    archives of the other, whatever their number."""
+    trading = _database(tmp_path / "trading.db")
+    paper3 = _database(tmp_path / "paper3.db", rows=2)
+    out = tmp_path / "out"
+    for hour in range(4):
+        backup_database(
+            f"sqlite:///{tmp_path / 'trading.db'}", out, keep=3, now=START + timedelta(hours=hour)
+        )
+    for hour in range(3):
+        last = backup_database(
+            f"sqlite:///{tmp_path / 'paper3.db'}",
+            out,
+            keep=2,
+            now=START + timedelta(hours=10 + hour),
+            name="paper3",
+        )
+
+    assert [p.name for p in archives(out)] == [
+        "trading-20261103-130000.db.gz",
+        "trading-20261103-140000.db.gz",
+        "trading-20261103-150000.db.gz",
+    ]
+    assert [p.name for p in archives(out, "paper3")] == [
+        "paper3-20261103-230000.db.gz",
+        "paper3-20261104-000000.db.gz",
+    ]
+    assert last.kept == 2 and [p.name for p in last.removed] == ["paper3-20261103-220000.db.gz"]
+    restored = _unpack(last.path, tmp_path / "restored.db")
+    assert restored.execute("SELECT count(*) FROM signals").fetchone()[0] == 2  # paper3's rows
+    restored.close()
+    trading.close()
+    paper3.close()
+
+
+@pytest.mark.parametrize("bad", ["", "Paper3", "paper-3", "../x", "trading*", "1abc"])
+def test_an_archive_name_that_could_match_other_files_is_refused(tmp_path: Path, bad: str) -> None:
+    with pytest.raises(ValueError):
+        backup_database(f"sqlite:///{tmp_path / 'trading.db'}", tmp_path / "out", name=bad)
+    with pytest.raises(ValueError):
+        archives(tmp_path, bad)
+    assert not (tmp_path / "out").exists()
+
+
+def test_the_backup_command_archives_another_database_under_its_name(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    live = _database(tmp_path / "paper3.db")
+    monkeypatch.setenv("DATABASE_URL", f"sqlite:///{tmp_path / 'trading.db'}")  # not this one
+
+    code = main(
+        [
+            "backup-db",
+            "--out",
+            str(tmp_path / "out"),
+            "--database-url",
+            f"sqlite:///{tmp_path / 'paper3.db'}",
+            "--name",
+            "paper3",
+        ]
+    )
+
+    assert code == 0, capsys.readouterr().out
+    assert len(archives(tmp_path / "out", "paper3")) == 1
+    assert archives(tmp_path / "out") == []
+    assert not (tmp_path / "trading.db").exists()
+    assert main(["backup-db", "--out", str(tmp_path / "out"), "--name", "Bad"]) == 1
+    assert "Backup FAILED" in capsys.readouterr().out
+    live.close()

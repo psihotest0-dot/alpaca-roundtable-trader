@@ -28,9 +28,22 @@ from sqlalchemy.engine import make_url
 
 logger = logging.getLogger(__name__)
 
-# The only files this module creates and the only ones it ever deletes. Anything else in the
-# folder (a snapshot taken by hand, notes) is left alone.
-ARCHIVE_NAME = re.compile(r"^trading-\d{8}-\d{6}\.db\.gz$")
+# The only files this module creates and the only ones it ever deletes: `<name>-YYYYMMDD-HHMMSS.db.gz`,
+# where <name> is "trading" for trading.db and "paper3" for paper3.db (the record of the third
+# account, archived since 2026-12-12: before, only the manual full backup had it). Each name keeps
+# its own `keep` newest; anything else in the folder (a snapshot taken by hand, notes, the
+# archives of the other database) is left alone.
+ARCHIVE_NAME_OK = re.compile(r"^[a-z][a-z0-9]*$")
+
+
+def archive_name(name: str = "trading") -> "re.Pattern[str]":
+    """The file names of the archives of `name`."""
+    if not ARCHIVE_NAME_OK.match(name):
+        raise ValueError(f"an archive name is lowercase letters and digits, got {name!r}")
+    return re.compile(rf"^{name}-\d{{8}}-\d{{6}}\.db\.gz$")
+
+
+ARCHIVE_NAME = archive_name("trading")
 
 
 class BackupError(RuntimeError):
@@ -86,11 +99,12 @@ def _check(snapshot: Path) -> None:
         connection.close()
 
 
-def archives(out_dir: Path) -> list[Path]:
-    """The archives in `out_dir`, oldest first (the timestamp in the name sorts as text)."""
+def archives(out_dir: Path, name: str = "trading") -> list[Path]:
+    """The archives of `name` in `out_dir`, oldest first (the timestamp in the name sorts as text)."""
+    pattern = archive_name(name)
     if not out_dir.is_dir():
         return []
-    return sorted(p for p in out_dir.iterdir() if ARCHIVE_NAME.match(p.name))
+    return sorted(p for p in out_dir.iterdir() if pattern.match(p.name))
 
 
 def backup_database(
@@ -99,21 +113,23 @@ def backup_database(
     *,
     keep: int = 28,
     now: Optional[datetime] = None,
+    name: str = "trading",
 ) -> BackupResult:
-    """Writes `trading-YYYYMMDD-HHMMSS.db.gz` (UTC) to `out_dir` and keeps the newest `keep`
-    archives. Raises BackupError, and then changes nothing in `out_dir`."""
+    """Writes `<name>-YYYYMMDD-HHMMSS.db.gz` (UTC) to `out_dir` and keeps the newest `keep`
+    archives of that name. Raises BackupError, and then changes nothing in `out_dir`."""
     if keep < 1:
         raise ValueError("keep must be at least 1")
+    archive_name(name)  # a bad name is refused before anything is read or written
     source = database_file(database_url)
     if not source.is_file():
         # sqlite3.connect would quietly create an empty database here and "back it up".
         raise BackupError(f"there is no database at {source}")
 
     moment = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)
-    name = f"trading-{moment:%Y%m%d-%H%M%S}.db.gz"
+    file_name = f"{name}-{moment:%Y%m%d-%H%M%S}.db.gz"
     out_dir.mkdir(parents=True, exist_ok=True)
-    final = out_dir / name
-    partial = out_dir / f".{name}.partial"
+    final = out_dir / file_name
+    partial = out_dir / f".{file_name}.partial"
 
     try:
         with tempfile.TemporaryDirectory() as scratch:
@@ -131,7 +147,7 @@ def backup_database(
     finally:
         partial.unlink(missing_ok=True)
 
-    existing = archives(out_dir)
+    existing = archives(out_dir, name)  # only this database's archives: never the other one's
     removed = existing[:-keep] if len(existing) > keep else []
     for old in removed:
         old.unlink()

@@ -389,6 +389,17 @@ def create_parser() -> argparse.ArgumentParser:
     backup_parser.add_argument(
         "--keep", type=int, default=28, help="How many of the newest archives to keep."
     )
+    backup_parser.add_argument(
+        "--database-url",
+        default=None,
+        help="The SQLite database to archive (default: DATABASE_URL, trading.db).",
+    )
+    backup_parser.add_argument(
+        "--name",
+        default="trading",
+        help="The start of the archive names, <name>-YYYYMMDD-HHMMSS.db.gz (default: trading; "
+        "paper3 for paper3.db). Each name keeps its own --keep newest.",
+    )
 
     return parser
 
@@ -1611,8 +1622,13 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             inject_offline_dummy_keys()
             settings = Settings()
             try:
-                archive = backup_database(settings.database_url, Path(args.out), keep=args.keep)
-            except BackupError as e:
+                archive = backup_database(
+                    args.database_url or settings.database_url,
+                    Path(args.out),
+                    keep=args.keep,
+                    name=args.name,
+                )
+            except (BackupError, ValueError) as e:
                 print(f"Backup FAILED: {e}")
                 return 1
             print(
