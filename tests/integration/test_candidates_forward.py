@@ -741,9 +741,13 @@ def test_the_command_fetches_the_daily_sip_bars_for_a_look(
     monkeypatch.setattr(module, "MIN_TRADES", 5)
     monkeypatch.setattr(module, "MIN_RUN_DAYS", 3)
     real_now = datetime.now(UTC)
+    # The signals close at 15:00 UTC (10 or 11 in New York), not at the hour the test runs: a trade
+    # lasts 30 hours, and one that entered after 18:00 in New York slept two nights, not the one the
+    # numbers below are for (the test failed every day from 23:00 to 04:45 UTC).
+    in_session = real_now.replace(hour=15, minute=0, second=0, microsecond=0)
     for i in range(5):
         world.signal(
-            (LATE, CONTROL), day=0, growth=0.0002, closed_at=real_now - timedelta(days=20 + i)
+            (LATE, CONTROL), day=0, growth=0.0002, closed_at=in_session - timedelta(days=20 + i)
         )
     world.run_days(3, start=real_now - timedelta(days=25))
     settings = make_settings(
