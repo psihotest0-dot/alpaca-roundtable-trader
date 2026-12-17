@@ -52,10 +52,12 @@ class Orchestrator:
 
         broker = AlpacaBroker(self.settings)
         order_repo = OrderRepository(self.session_factory)
+        data = AlpacaData(self.settings)
         return TradingCycle(
             settings=self.settings,
             broker=broker,
-            data=AlpacaData(self.settings),
+            data=data,
+            bars=self._stored_bars(data),
             risk_engine=RiskEngine(self.settings),
             execution=ExecutionEngine(
                 broker=broker,
@@ -75,6 +77,16 @@ class Orchestrator:
             news=self._open_news(),
             context=self._context_recorder("paper3" if is_paper else "trader"),
         )
+
+    def _stored_bars(self, data: Any) -> Any:
+        """The live loop's bars from the candle store of its own database (data/live_bars.py), or
+        None when LIVE_BARS_FROM_STORE is off and the whole window is downloaded every pass."""
+        if not self.settings.live_bars_from_store:
+            return None
+        from trading_system.data.live_bars import StoredBars
+        from trading_system.storage.repositories import MarketBarRepository
+
+        return StoredBars(data, MarketBarRepository(self.session_factory))
 
     def _context_recorder(self, source: str) -> Any:
         """The recorder of the state of the world at each signal (plan section 16.1), or None when

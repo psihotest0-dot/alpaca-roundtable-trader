@@ -66,6 +66,9 @@ class Settings(BaseSettings):
     htf_timeframe_minutes: int = Field(60, gt=0)
     lookback_days: int = Field(30, gt=0)
     htf_lookback_days: int = Field(30, gt=0)  # was 90; same signals, a third of the fetch time
+    # The live loop reads its bars from the candle store of its own database, brought up to date at
+    # every pass (data/live_bars.py, 2026-12-17); false: the whole window is downloaded every pass.
+    live_bars_from_store: bool = True
 
     position_size_pct: float = Field(0.04, ge=0.0, le=1.0)
     max_open_positions: int = Field(5, gt=0)

@@ -133,10 +133,14 @@ class TradingCycle:
         alerts: Any = None,
         news: Any = None,
         context: Any = None,
+        bars: Any = None,
     ) -> None:
         self.settings = settings
         self.broker = broker
         self.data = data
+        # Where the bars of a pass come from: an object with `load_universe` like AlpacaData's (the
+        # candle store, data/live_bars.py); None: `data` downloads the whole window every pass.
+        self.bars = bars
         self.risk_engine = risk_engine
         self.execution = execution
         self.signal_repo = signal_repo
@@ -250,7 +254,8 @@ class TradingCycle:
 
         logger.info("Fetching market data...")
         try:
-            bars_15m, bars_1h = self.data.load_universe(
+            source = self.bars if self.bars is not None else self.data
+            bars_15m, bars_1h = source.load_universe(
                 self.watchlist, now, self.settings.lookback_days, self.settings.htf_lookback_days
             )
         except Exception as e:

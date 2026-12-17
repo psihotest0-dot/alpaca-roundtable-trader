@@ -154,7 +154,20 @@ class AlpacaData:
             time.perf_counter() - between,
             len(symbols),
         )
+        return self.assemble(symbols, bars_15m, bars_1h, now)
 
+    def assemble(
+        self,
+        symbols: Sequence[str],
+        bars_15m: dict[str, pd.DataFrame],
+        bars_1h: dict[str, pd.DataFrame],
+        now: datetime,
+    ) -> tuple[dict[str, pd.DataFrame], dict[str, pd.DataFrame]]:
+        """The raw bars of both timeframes made into what the strategy reads: cleaned, cut to
+        the bars closed at `now` and aligned. Shared by the download (`load_universe`) and the
+        candle store (data/live_bars.py), so both paths hand the strategy the same frames.
+
+        Symbols that lack bars on either timeframe are skipped (logged, not fatal)."""
         out_15m: dict[str, pd.DataFrame] = {}
         out_1h: dict[str, pd.DataFrame] = {}
         for symbol in symbols:
@@ -222,25 +235,13 @@ class AlpacaData:
             return pd.DataFrame(), pd.DataFrame()
 
         # 2. Alignment
-        # For a 15m bar at T, we need the latest 1h bar closed <= T.
-        # So for 15m bar starting 10:15 (closes 10:30), the 1h bar starting 09:30 (closes 10:30) is available.
-        # But for 15m bar starting 10:00 (closes 10:15), the 1h bar starting 09:30 is NOT YET CLOSED.
-        # We must map the 15m bar to the LATEST fully closed 1h bar.
-
-        # We can construct a 'latest_closed_1h' for each 15m bar.
-        # A 1h bar at t_1h closes at t_1h + 1h.
-        # A 15m bar at t_15m closes at t_15m + 15m.
-        # We need t_1h + 1h <= t_15m + 15m.
-
-        aligned_15m_idx = []
-        for t_15m in df_15m.index:
-            close_15m = t_15m + pd.Timedelta(minutes=15)
-            # Find 1h bars that closed before or exactly at the 15m bar's close
-            valid_1h = df_1h[df_1h.index + pd.Timedelta(hours=1) <= close_15m]
-            if not valid_1h.empty:
-                aligned_15m_idx.append(t_15m)
-
-        df_15m_aligned = df_15m.loc[aligned_15m_idx]
+        # For a 15m bar at T the strategy needs an hourly bar closed by the time T closes (an hourly
+        # bar at t_1h closes at t_1h + 1h; a 15m bar at t_15m at t_15m + 15m). A 15m bar is kept
+        # when at least one hourly bar closed by then, i.e. when it closes no earlier than the
+        # first hourly bar does. (Until 2026-12-17 a loop over every 15m bar asked the same
+        # question of the whole hourly frame: the same answer, seconds per pass for 55 symbols.)
+        first_hourly_close = df_1h.index.min() + pd.Timedelta(hours=1)
+        df_15m_aligned = df_15m[df_15m.index + pd.Timedelta(minutes=15) >= first_hourly_close]
 
         # Detect missing data (e.g. gaps in 15m or 1h). We do NOT forward fill.
         # We just return the sparse data, the strategy must handle it.

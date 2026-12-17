@@ -89,3 +89,44 @@ def test_align_and_filter(mock_client, settings):
 
     assert len(filtered_1h) == 1
     assert filtered_1h.index[0] == pd.Timestamp("2023-01-01 09:30:00", tz="UTC")
+
+
+def _old_alignment(df_15m: pd.DataFrame, df_1h: pd.DataFrame) -> pd.DataFrame:
+    """The loop align_and_filter used until 2026-12-17, kept here as the reference."""
+    kept = []
+    for t_15m in df_15m.index:
+        close_15m = t_15m + pd.Timedelta(minutes=15)
+        if not df_1h[df_1h.index + pd.Timedelta(hours=1) <= close_15m].empty:
+            kept.append(t_15m)
+    return df_15m.loc[kept]
+
+
+@pytest.mark.parametrize("seed", range(20))
+@patch("trading_system.data.alpaca_data.StockHistoricalDataClient")
+def test_the_alignment_keeps_exactly_the_bars_the_old_loop_kept(mock_client, settings, seed):
+    """Irregular bars (gaps, nights, weekends, hourly bars that start late): the one comparison
+    and the old loop over every 15-minute bar keep the same bars."""
+    import numpy as np
+
+    rng = np.random.default_rng(seed)
+    start = pd.Timestamp("2026-11-02 08:00", tz="UTC")
+    idx_15 = pd.DatetimeIndex(
+        sorted(start + pd.Timedelta(minutes=15) * k for k in rng.choice(800, 300, replace=False))
+    )
+    idx_1h = pd.DatetimeIndex(
+        sorted(
+            start + pd.Timedelta(minutes=30) + pd.Timedelta(hours=1) * k
+            for k in rng.choice(200, 40, replace=False)
+        )
+    )
+    df_15m = pd.DataFrame({"close": rng.random(len(idx_15))}, index=idx_15)
+    df_1h = pd.DataFrame({"close": rng.random(len(idx_1h))}, index=idx_1h)
+    now = idx_15[-1] + pd.Timedelta(minutes=20)
+    data = AlpacaData(settings)
+
+    aligned, hourly = data.align_and_filter(df_15m, df_1h, now.to_pydatetime())
+
+    closed_15m = df_15m[df_15m.index + pd.Timedelta(minutes=15) <= now]
+    closed_1h = df_1h[df_1h.index + pd.Timedelta(hours=1) <= now]
+    pd.testing.assert_frame_equal(aligned, _old_alignment(closed_15m, closed_1h), check_freq=False)
+    pd.testing.assert_frame_equal(hourly, closed_1h)
