@@ -21,13 +21,16 @@ the candidate does not earn more but evens out the risk, that is said and is not
 A look also prints the descriptive columns of plan section 16.2 for both exits (return in ATR units,
 nights and days; `research/candidates.py: TradeColumns`) and the five splits of 16.3 over the
 candidate exit's trades (numbers only), computed before the look is journalled.
+
+The judging of a paired exit (`judge_paired_exit`, `format_paired_exit`) is shared with the trailing
+stop of section 18 (`research/trailing_candidate.py`): the same rules, its own name and bar.
 """
 
 import statistics
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from decimal import Decimal
-from typing import Any, Optional
+from typing import Any, Callable, Optional
 
 import numpy as np
 import pandas as pd
@@ -69,11 +72,11 @@ class Pair:
 
     entry: pd.Timestamp
     fixed: float  # net return of the trade with the live exit, as a fraction
-    atr: float
+    candidate: float  # with the candidate exit
     fixed_open: bool
-    atr_open: bool
+    candidate_open: bool
     fixed_hours: float
-    atr_hours: float
+    candidate_hours: float
 
 
 @dataclass(frozen=True)
@@ -99,7 +102,7 @@ class AtrJudgement:
     run_days: int
     signals: int  # mature control signals
     pairs: int  # trades with both exits
-    no_atr: int  # signals the candidate could not play (no ATR)
+    no_atr: int  # signals the candidate could not play (no ATR; always 0 for a trailing stop)
     looks_before: int
     verdict: str
     reason: str
@@ -109,6 +112,34 @@ class AtrJudgement:
 
 
 Played = tuple[list[ShadowTrade], list[ShadowTrade]]  # the paired trades: live exit, candidate
+# Plays the control's signals with both exits: (pairs, signals the candidate could not play, trades).
+PairPlay = Callable[[list[SignalToPlay], MarketBarRepository, Any], tuple[list[Pair], int, Played]]
+
+
+def pair_up(base: list[ShadowTrade], candidate: list[ShadowTrade]) -> tuple[list[Pair], Played]:
+    """The control's trades (live exit) beside the same signals' trades with the candidate exit, in
+    the order of entry; a signal the candidate did not play has no pair."""
+    by_id = {t.signal_id: t for t in candidate}
+    pairs: list[Pair] = []
+    played: Played = ([], [])
+    for fixed in sorted(base, key=lambda t: t.entry_time):
+        other = by_id.get(fixed.signal_id)
+        if other is None:
+            continue
+        played[0].append(fixed)
+        played[1].append(other)
+        pairs.append(
+            Pair(
+                entry=pd.Timestamp(fixed.entry_time),
+                fixed=fixed.pnl_pct,
+                candidate=other.pnl_pct,
+                fixed_open=fixed.exit_reason == "OPEN",
+                candidate_open=other.exit_reason == "OPEN",
+                fixed_hours=(fixed.exit_time - fixed.entry_time).total_seconds() / 3600,
+                candidate_hours=(other.exit_time - other.entry_time).total_seconds() / 3600,
+            )
+        )
+    return pairs, played
 
 
 def _pairs(
@@ -119,26 +150,7 @@ def _pairs(
     candidate = play_out(
         [s for s in signals if s.signal_id in taken], bars, settings, exit_rule=ATR_EXIT
     )
-    by_id = {t.signal_id: t for t in candidate.trades}
-    pairs: list[Pair] = []
-    played: Played = ([], [])
-    for fixed in sorted(base.trades, key=lambda t: t.entry_time):
-        atr = by_id.get(fixed.signal_id)
-        if atr is None:
-            continue
-        played[0].append(fixed)
-        played[1].append(atr)
-        pairs.append(
-            Pair(
-                entry=pd.Timestamp(fixed.entry_time),
-                fixed=fixed.pnl_pct,
-                atr=atr.pnl_pct,
-                fixed_open=fixed.exit_reason == "OPEN",
-                atr_open=atr.exit_reason == "OPEN",
-                fixed_hours=(fixed.exit_time - fixed.entry_time).total_seconds() / 3600,
-                atr_hours=(atr.exit_time - atr.entry_time).total_seconds() / 3600,
-            )
-        )
+    pairs, played = pair_up(base.trades, candidate.trades)
     return pairs, candidate.no_atr, played
 
 
@@ -147,15 +159,15 @@ def _mean(values: list[float]) -> float:
 
 
 def _detail(pairs: list[Pair]) -> Detail:
-    atr = [p.atr for p in pairs]
+    atr = [p.candidate for p in pairs]
     fixed = [p.fixed for p in pairs]
-    diff = [p.atr - p.fixed for p in pairs]
+    diff = [p.candidate - p.fixed for p in pairs]
     boundary = pairs[len(pairs) // 2].entry
     first = [p for p in pairs if p.entry < boundary]
     second = [p for p in pairs if p.entry >= boundary]
     by_day: dict[Any, list[float]] = {}
     for p in pairs:
-        by_day.setdefault(p.entry.tz_convert(MARKET_TZ).date(), []).append(p.atr)
+        by_day.setdefault(p.entry.tz_convert(MARKET_TZ).date(), []).append(p.candidate)
     daily = [float(np.mean(day)) for day in by_day.values()]
     return Detail(
         mean=_mean(atr),
@@ -163,21 +175,21 @@ def _detail(pairs: list[Pair]) -> Detail:
         fixed_mean=_mean(fixed),
         difference=_mean(diff),
         paired_t=t_statistic(diff),
-        halves=(_mean([p.atr for p in first]), _mean([p.atr for p in second])),
+        halves=(_mean([p.candidate for p in first]), _mean([p.candidate for p in second])),
         half_differences=(
-            _mean([p.atr - p.fixed for p in first]),
-            _mean([p.atr - p.fixed for p in second]),
+            _mean([p.candidate - p.fixed for p in first]),
+            _mean([p.candidate - p.fixed for p in second]),
         ),
         daily_t=t_statistic(daily),
         days_with_trades=len(daily),
         spread=(statistics.pstdev(fixed), statistics.pstdev(atr)),
         median_hours=(
             float(np.median([p.fixed_hours for p in pairs])),
-            float(np.median([p.atr_hours for p in pairs])),
+            float(np.median([p.candidate_hours for p in pairs])),
         ),
         still_open=(
             sum(p.fixed_open for p in pairs) / len(pairs),
-            sum(p.atr_open for p in pairs) / len(pairs),
+            sum(p.candidate_open for p in pairs) / len(pairs),
         ),
         worst=(min(fixed), min(atr)),
     )
@@ -215,13 +227,38 @@ def judge_atr_exit(
 ) -> AtrJudgement:
     """The judgement of the ATR exit, or only the counts when it is not time. A look is journalled
     when taken, once everything it shows is computed (`daily`: the daily bars of the nights)."""
+    return judge_paired_exit(
+        audit,
+        bars,
+        settings,
+        now,
+        daily,
+        name=ATR_CANDIDATE,
+        play=_pairs,
+        bars_t=(FIRST_LOOK_T, SECOND_LOOK_T),
+    )
+
+
+def judge_paired_exit(
+    audit: AuditRepository,
+    bars: MarketBarRepository,
+    settings: Any,
+    now: datetime,
+    daily: Optional[DailyLoader],
+    *,
+    name: str,
+    play: PairPlay,
+    bars_t: tuple[float, float],
+) -> AtrJudgement:
+    """The rules of a paired exit candidate (section 13.1, and 18 for the trailing stop): counts below
+    the minimum, at most MAX_LOOKS looks journalled under `name`, the bar `bars_t` (first, second)."""
     days, _ = run_days(audit, now)
     signals = mature_signals(audit, now).get(CONTROL, [])
-    pairs, no_atr, played = _pairs(signals, bars, settings)
+    pairs, no_atr, played = play(signals, bars, settings)
     taken = [
         d
         for _, d in audit.events(JUDGEMENT_EVENT, EPOCH, now + timedelta(days=1))
-        if d.get("candidate") == ATR_CANDIDATE
+        if d.get("candidate") == name
     ]
     looks = len(taken)
 
@@ -246,14 +283,14 @@ def judge_atr_exit(
             f"days (need {MIN_RUN_DAYS}). Nothing is computed below the minimum.",
         )
     detail = _detail(pairs)
-    verdict, reason = _verdict(detail, FIRST_LOOK_T if looks == 0 else SECOND_LOOK_T)
+    verdict, reason = _verdict(detail, bars_t[0] if looks == 0 else bars_t[1])
     describe = TradeColumns(audit, now, daily)
     columns = (describe(played[0]), describe(played[1]))  # before the look is journalled
     splits = describe.splits(played[1])
     audit.record(
         JUDGEMENT_EVENT,
         {
-            "candidate": ATR_CANDIDATE,
+            "candidate": name,
             "look": looks + 1,
             "verdict": verdict,
             "trades": len(pairs),
@@ -273,11 +310,19 @@ def _pct(value: float) -> str:
 
 
 def format_atr_exit(j: AtrJudgement) -> str:
-    lines = [
+    return format_paired_exit(
+        j,
         f"The ATR exit candidate ({ATR_CANDIDATE}: stop {ATR_EXIT.stop_atr} ATR, target "
         f"{ATR_EXIT.target_atr} ATR), the recorded signals of the live trend_cross played out with "
         "both exits:",
-        f"  {j.signals} mature control signals, {j.pairs} paired trades ({j.no_atr} without an ATR); "
+        f" ({j.no_atr} without an ATR)",
+    )
+
+
+def format_paired_exit(j: AtrJudgement, title: str, unplayed: str = "") -> str:
+    lines = [
+        title,
+        f"  {j.signals} mature control signals, {j.pairs} paired trades{unplayed}; "
         f"trading days run {j.run_days} (need {MIN_RUN_DAYS}); looks taken {j.looks_before} of "
         f"{MAX_LOOKS}",
         f"  verdict: {j.verdict}",

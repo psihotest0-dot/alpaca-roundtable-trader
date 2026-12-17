@@ -78,6 +78,39 @@ def simulate_shadow_trade(
             exit_time = bars.index[i]
             break
 
+    return _closed(
+        symbol=symbol,
+        signal_id=signal_id,
+        verdict=verdict,
+        entry_time=entry_time,
+        entry_price=entry_price,
+        exit_time=exit_time,
+        raw_exit=raw_exit,
+        reason=reason,
+        slippage_pct=slippage_pct,
+        fee_pct=fee_pct,
+        limit_price=limit_price,
+        stop_price=stop_loss,
+    )
+
+
+def _closed(
+    *,
+    symbol: str,
+    signal_id: str,
+    verdict: str,
+    entry_time: datetime,
+    entry_price: Decimal,
+    exit_time: pd.Timestamp,
+    raw_exit: Decimal,
+    reason: str,
+    slippage_pct: float,
+    fee_pct: float,
+    limit_price: Decimal | None,
+    stop_price: Decimal,
+) -> ShadowTrade:
+    """The trade with its costs: the exit's slippage (none on a trade still open) and the fee on both
+    sides, as a per-trade percentage on the cost basis."""
     fee = Decimal(str(fee_pct))
     slippage = Decimal(str(slippage_pct)) if reason != "OPEN" else Decimal("0")
     proceeds = raw_exit * (Decimal("1") - slippage) * (Decimal("1") - fee)
@@ -92,6 +125,71 @@ def simulate_shadow_trade(
         exit_price=raw_exit * (Decimal("1") - slippage),
         exit_reason=reason,
         pnl_pct=float(proceeds / cost - Decimal("1")),
+        limit_price=limit_price,
+        stop_price=stop_price,
+    )
+
+
+def simulate_trailing_trade(
+    *,
+    symbol: str,
+    signal_id: str,
+    verdict: str,
+    bars: pd.DataFrame,
+    entry_time: datetime,
+    entry_price: Decimal,
+    stop_loss: Decimal,
+    peak: Decimal,
+    trail_pct: Decimal,
+    slippage_pct: float,
+    fee_pct: float,
+    limit_price: Decimal | None = None,
+) -> ShadowTrade:
+    """A trailing stop without a target (docs/strategy-research-plan.md, section 18, registered on
+    2026-12-17 before any code). The stop starts at `stop_loss` (the live plan's) and the peak at
+    `peak` (the limit). On each regular-session bar from the entry bar on, in this order: the bar's
+    low is checked against the stop as it stood BEFORE the bar (a gap below it fills at the open),
+    and only then the bar's high raises the peak and the stop becomes the higher of itself and
+    `peak * (1 - trail_pct)`, unrounded; it never falls. The pessimistic order: a bar that makes a new
+    high and then falls cannot close the trade at the stop that high would have raised. A trade the
+    stop has not reached when the data ends is closed at the last close and marked "OPEN".
+
+    The `stop_price` of the trade is the STARTING stop: the planned risk, which R is measured on."""
+    first = int(bars.index.searchsorted(entry_time, side="left"))
+    opens, highs, lows, closes = (
+        bars[name].to_numpy(dtype=float) for name in ("open", "high", "low", "close")
+    )
+    in_session = regular_session_mask(pd.DatetimeIndex(bars.index))
+    keep = Decimal("1") - trail_pct
+
+    stop = stop_loss
+    reason = "OPEN"
+    exit_time = bars.index[-1]
+    raw_exit = Decimal(str(closes[-1]))
+    for i in range(first, len(bars)):
+        if not in_session[i]:
+            continue
+        hit = resolve_exit(
+            Decimal(str(opens[i])), Decimal(str(highs[i])), Decimal(str(lows[i])), stop, None
+        )
+        if hit is not None:
+            reason, raw_exit = hit
+            exit_time = bars.index[i]
+            break
+        peak = max(peak, Decimal(str(highs[i])))
+        stop = max(stop, peak * keep)
+
+    return _closed(
+        symbol=symbol,
+        signal_id=signal_id,
+        verdict=verdict,
+        entry_time=entry_time,
+        entry_price=entry_price,
+        exit_time=exit_time,
+        raw_exit=raw_exit,
+        reason=reason,
+        slippage_pct=slippage_pct,
+        fee_pct=fee_pct,
         limit_price=limit_price,
         stop_price=stop_loss,
     )
@@ -125,6 +223,7 @@ def play_out(
     *,
     one_at_a_time: bool = False,
     exit_rule: AtrExit | None = None,
+    trail_pct: Decimal | None = None,
 ) -> PlayedOut:
     """Plays each signal out as the backtest would trade it: entry at the open of the bar after the
     signal's bar, the entry plan of the live settings (limit buffer, stop, target), the backtest's
@@ -140,7 +239,13 @@ def play_out(
 
     `exit_rule`: a CANDIDATE (research plan, section 13.1). Stop and target are multiples of the ATR
     of the live window of bars up to the signal bar (`settings.lookback_days` days) instead of the
-    live percentages; a signal whose ATR is not defined is counted in `no_atr` and not played."""
+    live percentages; a signal whose ATR is not defined is counted in `no_atr` and not played.
+
+    `trail_pct`: a CANDIDATE (research plan, section 18). The live plan's stop becomes a trailing stop
+    `trail_pct` under the highest high since the entry (starting from the limit) and there is no
+    target; see `simulate_trailing_trade`. Not with `exit_rule`."""
+    if exit_rule is not None and trail_pct is not None:
+        raise ValueError("an ATR exit and a trailing stop are two candidates; give one")
     costs = BacktestConfig()
     by_symbol: dict[str, list[SignalToPlay]] = {}
     for signal in signals:
@@ -186,18 +291,34 @@ def play_out(
                 out.no_bars += 1
                 continue
             fill = min(plan.limit_price, price * (Decimal("1") + Decimal(str(costs.slippage_pct))))
-            last = simulate_shadow_trade(
-                symbol=symbol,
-                signal_id=signal.signal_id,
-                verdict=signal.label,
-                bars=frame,
-                entry_time=entry_time.to_pydatetime(),
-                entry_price=fill,
-                stop_loss=plan.stop_price,
-                take_profit=plan.take_profit_price,
-                slippage_pct=costs.slippage_pct,
-                fee_pct=costs.fee_pct_per_trade,
-                limit_price=plan.limit_price,
-            )
+            if trail_pct is not None:
+                last = simulate_trailing_trade(
+                    symbol=symbol,
+                    signal_id=signal.signal_id,
+                    verdict=signal.label,
+                    bars=frame,
+                    entry_time=entry_time.to_pydatetime(),
+                    entry_price=fill,
+                    stop_loss=plan.stop_price,
+                    peak=plan.limit_price,
+                    trail_pct=trail_pct,
+                    slippage_pct=costs.slippage_pct,
+                    fee_pct=costs.fee_pct_per_trade,
+                    limit_price=plan.limit_price,
+                )
+            else:
+                last = simulate_shadow_trade(
+                    symbol=symbol,
+                    signal_id=signal.signal_id,
+                    verdict=signal.label,
+                    bars=frame,
+                    entry_time=entry_time.to_pydatetime(),
+                    entry_price=fill,
+                    stop_loss=plan.stop_price,
+                    take_profit=plan.take_profit_price,
+                    slippage_pct=costs.slippage_pct,
+                    fee_pct=costs.fee_pct_per_trade,
+                    limit_price=plan.limit_price,
+                )
             out.trades.append(last)
     return out

@@ -211,8 +211,8 @@ def create_parser() -> argparse.ArgumentParser:
     subparsers.add_parser(
         "judge-candidates",
         help="Judges the strategy candidates the observer runs forward in time "
-        "(docs/strategy-research-plan.md, sections 12.1 and 14). Shows counts only until the "
-        "minimum is reached; at most two looks.",
+        "(docs/strategy-research-plan.md, sections 12.1, 13.1, 14, 17 and 18). Shows counts only "
+        "until the minimum is reached; at most two looks.",
     )
 
     # measure-intraday command (the research modules are imported only when it runs)
@@ -1090,6 +1090,10 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             )
             from trading_system.research.overlays import format_overlays, judge_overlays
             from trading_system.research.paper_report import DailyBars
+            from trading_system.research.trailing_candidate import (
+                format_trailing_exit,
+                judge_trailing_exit,
+            )
             from trading_system.storage.database import get_engine, get_session_factory
             from trading_system.storage.repositories import AuditRepository
             from trading_system.storage.research import SameDatabaseError, open_observe_store
@@ -1116,6 +1120,10 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             print(format_candidates(judge_candidates(audit, candle_store, settings, now, daily)))
             print()
             print(format_atr_exit(judge_atr_exit(audit, candle_store, settings, now, daily)))
+            print()
+            print(
+                format_trailing_exit(judge_trailing_exit(audit, candle_store, settings, now, daily))
+            )
             print()
             print(format_overlays(judge_overlays(audit, candle_store, settings, now)))
             return 0
