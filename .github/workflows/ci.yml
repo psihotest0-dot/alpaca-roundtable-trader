@@ -67,7 +67,8 @@ jobs:
       - name: Install Poetry
         uses: snok/install-poetry@v1
         with:
-          version: 1.8.2
+          # The version that writes poetry.lock, and the Dockerfile's (2026-12-17; 1.8.2 before).
+          version: 2.5.1
           virtualenvs-create: true
           virtualenvs-in-project: true
       - name: Load cached venv
