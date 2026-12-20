@@ -15,7 +15,7 @@ numpy = ">=1.26,<3.0"
 pydantic-settings = "^2.2.0"
 SQLAlchemy = "^2.0.29"
 alembic = "^1.13.1"
-prometheus-client = "^0.26.0"
+prometheus-client = ">=0.26,<0.28"
 
 [tool.poetry.group.dev.dependencies]
 pytest = ">=9.0.3"
