@@ -42,6 +42,13 @@ logger = logging.getLogger(__name__)
 FILLS_LOOKBACK = timedelta(days=2)
 # How often the housekeeping publishes the account's numbers for the metrics (two broker reads).
 ACCOUNT_EVERY_SECONDS = 60.0
+# When the model is asked again about a signal it put on HOLD (decisions.md, 2026-12-22). A signal
+# expires when the next bar closes, so its bars, indicators and volume never change while it lives:
+# asked again on the same facts, the model can only draw another answer. The one thing that moves is the
+# price, so the question is put again once the price has come back towards the closed bar by this much.
+HOLD_PRICE_STEP_PCT = Decimal("0.2")
+# The backend repeats a HOLD from its cache for 3 minutes; an earlier question would get the old answer.
+HOLD_ASK_AGAIN_AFTER = timedelta(minutes=4)
 
 
 @dataclass
@@ -52,7 +59,7 @@ class EntriesReport:
     retry_later: bool = False  # True: nothing was decided because of a gap that may close
     signals: int = 0
     submitted: int = 0
-    held: int = 0  # signals the Oracle asked to wait on; they are asked again each tick
+    held: int = 0  # signals that wait; they are looked at again each tick
     errors: int = 0  # signals that broke in risk or execution: no order, and the cause is a bug
 
 
@@ -61,7 +68,7 @@ class Outcome(Enum):
 
     ORDERED = "ordered"  # an order went to the broker
     DROPPED = "dropped"  # final: vetoed, no usable price, rejected by risk, ...
-    HELD = "held"  # the Oracle said "not now": try again while the signal is valid
+    HELD = "held"  # not now (the Oracle's HOLD, no answer, no usable price): looked at again
 
 
 @dataclass
@@ -70,7 +77,19 @@ class HeldSignal:
     # What the signal was generated from, for asking again.
     bars_15m: dict[str, pd.DataFrame]
     bars_1h: dict[str, pd.DataFrame]
-    asked: int = 1
+
+
+@dataclass(frozen=True)
+class ModelHold:
+    """The model's own HOLD on a signal: when it was asked, and how far the price then was from the
+    closed bar (percent, whatever the direction)."""
+
+    asked_at: datetime
+    away_pct: Decimal
+
+
+def _away_pct(price: Decimal, bar_close: Decimal) -> Decimal:
+    return abs(price - bar_close) / bar_close * 100
 
 
 def _amount(value: Any, what: str) -> Decimal:
@@ -157,6 +176,7 @@ class TradingCycle:
         self.context = context
         self._fills_after: Optional[datetime] = None
         self._held: dict[str, HeldSignal] = {}
+        self._model_holds: dict[str, ModelHold] = {}  # by signal_id; only for signals in `_held`
 
     @property
     def watchlist(self) -> list[str]:
@@ -317,9 +337,10 @@ class TradingCycle:
             logger.warning(f"Could not journal the signal contexts: {e}")
 
     def revisit_held(self, now: datetime) -> int:
-        """Asks the Oracle again about every signal it told us to hold, while the signal is
-        still valid. Returns how many signals were ordered. Called on every tick of the runner
-        that did not look for new entries."""
+        """Looks again at every signal that waits, while the signal is still valid. Returns how many
+        signals were ordered. Called on every tick of the runner that did not look for new entries.
+        A signal the model put on HOLD is not put to it again before the price has moved
+        (`_worth_asking`); one that got no answer, or had no usable price, is tried every time."""
         if not self._held:
             return 0
         state = ensure_daily_start_equity(
@@ -331,20 +352,39 @@ class TradingCycle:
         for signal_id, held in list(self._held.items()):
             signal = held.signal
             if signal.expires_at is not None and signal.expires_at <= now:
-                logger.info(f"Held signal {signal.symbol} expired without an answer; dropped.")
-                del self._held[signal_id]
+                logger.info(f"Held signal {signal.symbol} expired while it waited; dropped.")
+                self._release(signal_id)
                 continue
-            held.asked += 1
             try:
                 outcome = self._enter(signal, state, held.bars_15m, held.bars_1h, now)
             except Exception as e:
                 logger.error(f"Error re-examining held signal {signal.symbol}: {e}")
                 continue
             if outcome is not Outcome.HELD:
-                del self._held[signal_id]
+                self._release(signal_id)
             if outcome is Outcome.ORDERED:
                 ordered += 1
         return ordered
+
+    def _release(self, signal_id: str) -> None:
+        self._held.pop(signal_id, None)
+        self._model_holds.pop(signal_id, None)
+
+    def _worth_asking(self, signal: StrategySignal, away_pct: Decimal, now: datetime) -> bool:
+        """False while a signal the model has put on HOLD looks to it as it did then."""
+        hold = self._model_holds.get(signal.signal_id or "")
+        if hold is None:
+            return True
+        if (
+            now - hold.asked_at >= HOLD_ASK_AGAIN_AFTER
+            and hold.away_pct - away_pct >= HOLD_PRICE_STEP_PCT
+        ):
+            return True
+        logger.info(
+            f"{signal.symbol} stays on hold, the Oracle is not asked again: the price is "
+            f"{away_pct:.2f} % from the closed bar ({hold.away_pct:.2f} % at its HOLD)."
+        )
+        return False
 
     def _enter(
         self,
@@ -387,6 +427,9 @@ class TradingCycle:
         logger.info(f"Live price for {signal.symbol}: {price} (last bar close {bar_close})")
 
         if self.oracle:
+            away_pct = _away_pct(price, bar_close)
+            if not self._worth_asking(signal, away_pct, now):
+                return Outcome.HELD
             # The order is: a cheap look by risk, then the Oracle, then risk again on a fresh
             # snapshot. The model is slow and is not asked about a trade that risk would refuse
             # anyway; and what it sees of the account is what the pre-check saw.
@@ -405,12 +448,14 @@ class TradingCycle:
                 logger.info(f"Risk refuses {signal.symbol} before the Oracle: {pre.reasoning}")
                 self._save_risk_decision(pre)
                 return Outcome.DROPPED
-            verdict = self._ask_oracle(
+            answer = self._ask_oracle(
                 signal, state, bars_15m, bars_1h, price, now, account, positions
-            ).verdict
-            if verdict is OracleVerdict.VETO:
+            )
+            if answer.verdict is OracleVerdict.VETO:
                 return Outcome.DROPPED
-            if verdict is OracleVerdict.HOLD:
+            if answer.verdict is OracleVerdict.HOLD:
+                if not answer.failed:  # no answer is not a HOLD of the model: ask on the next tick
+                    self._model_holds[signal.signal_id or ""] = ModelHold(now, away_pct)
                 return Outcome.HELD
 
         logger.info("Evaluating risk...")

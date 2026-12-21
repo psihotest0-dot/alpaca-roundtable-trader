@@ -10,6 +10,7 @@ fakes, and the backend is a real HTTP server on the loopback. What is shown:
 """
 
 from collections.abc import Callable
+from decimal import Decimal
 from types import SimpleNamespace
 from typing import Any
 
@@ -23,6 +24,7 @@ from trading_system.oracle import OracleRequest, create_oracle
 from trading_system.oracle.backend import BackendOracle
 from trading_system.oracle.recording import RecordingOracle
 from trading_system.oracle.shadow import ShadowOracle
+from trading_system.runtime.cycle import ModelHold
 from trading_system.runtime.orchestrator import Orchestrator
 from trading_system.storage.models import (
     BrokerOrderModel,
@@ -289,15 +291,20 @@ def test_in_active_mode_a_backend_that_answers_late_gives_no_order_either(
     assert _rows(session_factory)[0].error_kind == "timeout"
 
 
-def test_a_hold_that_the_model_gave_is_asked_again_and_the_next_answer_counts(
+def test_a_hold_that_the_model_gave_is_asked_again_once_the_price_is_back_and_the_answer_counts(
     run_with: Callable[..., SimpleNamespace], session_factory: Any
 ) -> None:
-    from datetime import datetime, timezone
+    from datetime import datetime, timedelta, timezone
 
     with FakeOracleBackend(answer("HOLD"), answer("APPROVE")) as backend:
         cycle = run_with(backend, "active")
         assert cycle.report.held == 1
-        ordered = cycle.cycle.revisit_held(datetime.now(timezone.utc))
+        now = datetime.now(timezone.utc)
+        assert cycle.cycle.revisit_held(now) == 0 and len(backend.received) == 1  # the same facts
+        # As if the HOLD had come five minutes ago with the price 0.5 % from the closed bar.
+        (signal_id,) = cycle.cycle._held
+        cycle.cycle._model_holds[signal_id] = ModelHold(now - timedelta(minutes=5), Decimal("0.5"))
+        ordered = cycle.cycle.revisit_held(now)
 
     assert ordered == 1 and _orders(session_factory) == 1
     assert [r.verdict for r in _rows(session_factory)] == [

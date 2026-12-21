@@ -158,7 +158,8 @@ def test_a_signal_held_by_the_oracle_gets_a_first_look_each_time_it_is_asked_aga
 ) -> None:
     from datetime import datetime, timezone
 
-    oracle = ScriptedOracle(OracleVerdict.HOLD, APPROVE)
+    # No answer: the one kind of held signal that is put to the Oracle again whatever the price does.
+    oracle = ScriptedOracle(ConnectionError("lemonade is down"), APPROVE)
     cycle = run_cycle(oracle=oracle)
     assert cycle.report.held == 1 and len(cycle.decisions) == 1
 

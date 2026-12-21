@@ -17,6 +17,24 @@ RunCycle = Callable[..., SimpleNamespace]
 APPROVE, VETO, HOLD = OracleVerdict.APPROVE, OracleVerdict.VETO, OracleVerdict.HOLD
 
 
+class Held:
+    """A run whose signal the model has just put on HOLD, with the price in the test's hands: `look`
+    is a tick of the runner some minutes after the HOLD, at a price some percent from the closed bar."""
+
+    def __init__(self, run: SimpleNamespace) -> None:
+        self.run, self.start = run, datetime.now(timezone.utc)
+        (held,) = run.cycle._held.values()
+        self.close = float(held.bars_15m["AAPL"]["close"].iloc[-1])
+        # A signal lives until the next quarter of an hour, which may be a minute away.
+        self.expires_at = self.start + timedelta(minutes=30)
+        held.signal = held.signal.model_copy(update={"expires_at": self.expires_at})
+
+    def look(self, minutes: float, away_pct: float) -> int:
+        self.run.client._live_prices["AAPL"] = self.close * (1 + away_pct / 100)
+        ordered: int = self.run.cycle.revisit_held(self.start + timedelta(minutes=minutes))
+        return ordered
+
+
 def _orders(session_factory: Any) -> int:
     with session_factory() as session:
         return session.query(BrokerOrderModel).count()
@@ -51,20 +69,76 @@ def test_a_veto_ends_the_signal_and_it_is_not_asked_about_again(
         assert session.query(RiskDecisionModel).count() == 0
 
 
-def test_a_hold_waits_and_is_asked_again_until_the_oracle_decides(
-    run_cycle: RunCycle, session_factory: Any
+@pytest.mark.parametrize("side", [1, -1])
+def test_a_hold_is_asked_again_each_time_the_price_comes_back_towards_the_closed_bar(
+    run_cycle: RunCycle, session_factory: Any, side: int
 ) -> None:
     oracle = ScriptedOracle(HOLD, HOLD, APPROVE)
-    cycle = run_cycle(oracle=oracle)
+    cycle = run_cycle(oracle=oracle, live_price_factor=1 + side * 0.009)
     assert (cycle.report.submitted, cycle.report.held) == (0, 1)
+    held = Held(cycle)
 
-    soon = datetime.now(timezone.utc)
-    assert cycle.cycle.revisit_held(soon) == 0  # still HOLD
+    assert held.look(5, side * 0.6) == 0 and len(oracle.requests) == 2  # 0.9 -> 0.6: still HOLD
+    # The step is counted from the last answer, not from the first one.
+    assert held.look(10, side * 0.5) == 0 and len(oracle.requests) == 2
     assert _orders(session_factory) == 0
-    assert cycle.cycle.revisit_held(soon) == 1  # now APPROVE: the order goes
+    assert held.look(11, side * 0.3) == 1  # 0.6 -> 0.3, now APPROVE: the order goes
 
     assert len(oracle.requests) == 3 and _orders(session_factory) == 1
-    assert cycle.cycle.revisit_held(soon) == 0 and len(oracle.requests) == 3  # nothing left held
+    assert held.look(12, 0.0) == 0 and len(oracle.requests) == 3  # nothing left held
+    assert cycle.cycle._held == {} and cycle.cycle._model_holds == {}
+
+
+@pytest.mark.parametrize(
+    ("at_hold", "later"),
+    [
+        (0.0, 0.0),  # a thin volume: the price sits at the closed bar and nothing can change
+        (0.0, 0.7),  # the price runs away: less of a yes than before, not more
+        (0.5, 0.5),
+        (0.5, 0.35),  # back, but by less than the step
+    ],
+)
+def test_a_hold_is_not_asked_again_on_the_same_facts(
+    run_cycle: RunCycle,
+    session_factory: Any,
+    caplog: pytest.LogCaptureFixture,
+    at_hold: float,
+    later: float,
+) -> None:
+    """The bars of a signal never change while it lives. Asked again on the same facts, the model
+    could only draw another answer, and an APPROVE by luck would be a real order (MRK, 2026-11-25)."""
+    oracle = ScriptedOracle(HOLD, APPROVE)
+    cycle = run_cycle(oracle=oracle, live_price_factor=1 + at_hold / 100)
+    held = Held(cycle)
+
+    with caplog.at_level("INFO"):
+        ordered = [held.look(minutes, later) for minutes in (1, 5, 10, 14)]
+
+    assert ordered == [0, 0, 0, 0] and _orders(session_factory) == 0
+    assert len(oracle.requests) == 1 and len(cycle.cycle._held) == 1
+    assert sum("stays on hold" in r.getMessage() for r in caplog.records) == 4
+    assert len(cycle.decisions) == 1  # and risk is not asked for nothing either
+
+
+def test_a_hold_is_not_asked_again_while_the_backend_would_repeat_it_from_its_cache(
+    run_cycle: RunCycle, session_factory: Any
+) -> None:
+    oracle = ScriptedOracle(HOLD, APPROVE)
+    held = Held(run_cycle(oracle=oracle, live_price_factor=1.005))
+
+    assert held.look(1, 0.0) == 0 and held.look(3, 0.0) == 0
+    assert len(oracle.requests) == 1  # the price is back, but the answer would be the old one
+    assert held.look(4.5, 0.0) == 1 and _orders(session_factory) == 1
+
+
+def test_an_outage_after_a_hold_does_not_use_up_the_question(
+    run_cycle: RunCycle, session_factory: Any
+) -> None:
+    oracle = ScriptedOracle(HOLD, ConnectionError("lemonade is down"), APPROVE)
+    held = Held(run_cycle(oracle=oracle, live_price_factor=1.005))
+
+    assert held.look(5, 0.1) == 0 and len(oracle.requests) == 2  # no answer came
+    assert held.look(6, 0.1) == 1 and _orders(session_factory) == 1  # asked at once again
 
 
 def test_a_held_signal_that_expires_is_dropped_without_another_question(
@@ -76,7 +150,7 @@ def test_a_held_signal_that_expires_is_dropped_without_another_question(
     ordered = cycle.cycle.revisit_held(datetime.now(timezone.utc) + timedelta(minutes=45))
 
     assert ordered == 0 and len(oracle.requests) == 1 and _orders(session_factory) == 0
-    assert cycle.cycle._held == {}
+    assert cycle.cycle._held == {} and cycle.cycle._model_holds == {}
 
 
 def test_an_oracle_that_raises_is_a_hold_not_a_veto(

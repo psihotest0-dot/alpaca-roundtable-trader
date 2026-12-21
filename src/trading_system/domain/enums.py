@@ -12,7 +12,7 @@ class OracleVerdict(str, Enum):
 
     APPROVE = "APPROVE"  # yes: the signal may go on to risk
     VETO = "VETO"  # no, and final for this signal
-    HOLD = "HOLD"  # not now: ask again on the next tick while the signal is valid
+    HOLD = "HOLD"  # not now: ask again if the price comes back (runtime/cycle.py)
 
 
 class OrderSide(str, Enum):
