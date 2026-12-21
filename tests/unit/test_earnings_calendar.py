@@ -2,7 +2,9 @@
 small shared file, with a page that cannot be read being "not known" and never "no report"."""
 
 import json
+import urllib.error
 from datetime import date, datetime, timedelta, timezone
+from email.message import Message
 from pathlib import Path
 from typing import Any
 
@@ -14,7 +16,9 @@ from trading_system.data.earnings_calendar import (
     UNKNOWN,
     EarningsCalendar,
     fetch_day,
+    finnhub_day,
     next_weekdays,
+    source_for,
 )
 
 FRIDAY = date(2026, 11, 20)
@@ -169,3 +173,107 @@ def test_the_page_is_parsed_into_timings(monkeypatch: pytest.MonkeyPatch) -> Non
     body["status"] = {"rCode": 400}
     with pytest.raises(ValueError):
         fetch_day(FRIDAY)
+
+
+def test_a_source_that_does_not_answer_is_waited_for_once_and_not_once_per_day(
+    tmp_path: Path,
+) -> None:
+    """Three days at a timeout of 8 s each held the loop for 24 s on every bar with a signal."""
+    timeout = TimeoutError("The read operation timed out")
+    pages = Pages({FRIDAY: timeout, MONDAY: timeout, TUESDAY: timeout})
+    cal = calendar(tmp_path, pages)
+
+    assert cal.lookup("AAA", FRIDAY).known is False
+    assert pages.asked == [FRIDAY]
+
+    cal._clock_box["now"] = NOON + timedelta(minutes=11)  # type: ignore[attr-defined]
+    pages.pages = {}
+    assert cal.lookup("AAA", FRIDAY).known is True  # asked again, and it answers
+
+
+def test_a_day_that_is_kept_is_still_used_while_the_source_does_not_answer(tmp_path: Path) -> None:
+    calendar(tmp_path, Pages({MONDAY: {"AAA": PRE}})).reports(MONDAY)
+    down = Pages({FRIDAY: TimeoutError("timed out")})
+
+    info = calendar(tmp_path, down).lookup("AAA", FRIDAY)
+
+    assert info.known is False and info.in_2_sessions is True
+
+
+# ---------------------------------------------------------------------------- Finnhub
+
+SECRET = "a-key-that-must-not-be-seen"
+
+
+class Answer:
+    def __init__(self, payload: Any) -> None:
+        self.payload = payload
+
+    def __enter__(self) -> "Answer":
+        return self
+
+    def __exit__(self, *args: Any) -> None:
+        return None
+
+    def read(self, *args: Any) -> bytes:
+        return json.dumps(self.payload).encode()
+
+
+def test_finnhub_is_parsed_into_the_same_timings(monkeypatch: pytest.MonkeyPatch) -> None:
+    rows = [
+        {"symbol": "aaa", "date": "2026-11-20", "hour": "bmo"},
+        {"symbol": "BBB", "date": "2026-11-20", "hour": "amc"},
+        {"symbol": "CCC", "date": "2026-11-20", "hour": "dmh"},  # during the session
+        {"symbol": "DDD", "date": "2026-11-20", "hour": ""},
+        {
+            "symbol": "EEE",
+            "date": "2026-11-23",
+            "hour": "bmo",
+        },  # another day than the one asked for
+        {"symbol": "", "date": "2026-11-20", "hour": "bmo"},
+    ]
+    sent: list[Any] = []
+
+    def urlopen(request: Any, timeout: float) -> Answer:
+        sent.append(request)
+        return Answer({"earningsCalendar": rows})
+
+    monkeypatch.setattr("urllib.request.urlopen", urlopen)
+
+    assert finnhub_day(SECRET)(FRIDAY) == {
+        "AAA": PRE,
+        "BBB": AFTER,
+        "CCC": UNKNOWN,
+        "DDD": UNKNOWN,
+    }
+    (request,) = sent
+    assert request.full_url.endswith("/calendar/earnings?from=2026-11-20&to=2026-11-20")
+    assert SECRET not in request.full_url  # in a header: an address ends up in logs
+    assert request.get_header("X-finnhub-token") == SECRET
+
+
+@pytest.mark.parametrize("body", [{}, [], {"earningsCalendar": None}, {"error": "no access"}])
+def test_a_finnhub_reply_without_the_list_is_a_failure_and_never_an_empty_day(
+    monkeypatch: pytest.MonkeyPatch, body: Any
+) -> None:
+    monkeypatch.setattr("urllib.request.urlopen", lambda *a, **k: Answer(body))
+    with pytest.raises(ValueError):
+        finnhub_day(SECRET)(FRIDAY)
+
+
+def test_the_key_never_reaches_the_log(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    def refused(request: Any, timeout: float) -> Answer:
+        raise urllib.error.HTTPError(request.full_url, 401, "Unauthorized", Message(), None)
+
+    monkeypatch.setattr("urllib.request.urlopen", refused)
+    cal = EarningsCalendar(tmp_path / "earnings.json", fetch=finnhub_day(SECRET))
+
+    assert cal.lookup("AAA", FRIDAY).known is False
+    assert "401" in caplog.text and SECRET not in caplog.text
+
+
+def test_the_key_decides_the_source() -> None:
+    assert source_for("") is fetch_day and source_for("  ") is fetch_day
+    assert source_for(SECRET) is not fetch_day

@@ -108,6 +108,9 @@ class Settings(BaseSettings):
     # Journal the state of the world at every signal (docs/strategy-research-plan.md, section 16.1):
     # off by default; compose switches it on for the loops that should record it.
     signal_context_enabled: bool = False
+    # The free key of finnhub.io for the earnings dates in that record (data/earnings_calendar.py). Empty:
+    # they are read from Nasdaq's public page, which stopped answering in December 2026. Only in `.env`.
+    finnhub_api_key: SecretStr = SecretStr("")
 
     # The fractional paper trial on the second account (docs/fractional-paper-trial.md). The account holds
     # a million dollars of paper money; the broker will not limit the bot, so these do: the loop works

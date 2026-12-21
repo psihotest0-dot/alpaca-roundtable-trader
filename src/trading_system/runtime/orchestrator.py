@@ -93,7 +93,7 @@ class Orchestrator:
         SIGNAL_CONTEXT_ENABLED is off. Nothing is opened until the first signal."""
         if not self.settings.signal_context_enabled:
             return None
-        from trading_system.data.earnings_calendar import EarningsCalendar
+        from trading_system.data.earnings_calendar import EarningsCalendar, source_for
         from trading_system.data.paper3_portfolio import PAPER3_FACTS
         from trading_system.research.context import ContextRecorder
         from trading_system.storage.repositories import AuditRepository
@@ -112,7 +112,8 @@ class Orchestrator:
             groups={symbol: facts[0] for symbol, facts in PAPER3_FACTS.items()},
             spy_loader=spy,
             calendar=EarningsCalendar(
-                Path(settings.heartbeat_path).parent / "earnings_calendar.json"
+                Path(settings.heartbeat_path).parent / "earnings_calendar.json",
+                fetch=source_for(settings.finnhub_api_key.get_secret_value()),
             ),
         )
 

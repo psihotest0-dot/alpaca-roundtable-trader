@@ -85,11 +85,21 @@ def oracle_warnings(settings: Settings) -> list[str]:
     return warnings
 
 
+def earnings_warnings(settings: Settings) -> list[str]:
+    if not settings.signal_context_enabled or settings.finnhub_api_key.get_secret_value().strip():
+        return []
+    return [
+        "FINNHUB_API_KEY is not set: the earnings dates of the signal context come from Nasdaq's "
+        "public page, which stopped answering in December 2026, so they may all be unknown"
+    ]
+
+
 def check_config(env_file: str = ".env") -> ConfigReport:
     report = ConfigReport(warnings=unknown_key_warnings(env_file))
     try:
         settings = Settings(_env_file=env_file)
         report.warnings.extend(oracle_warnings(settings))
+        report.warnings.extend(earnings_warnings(settings))
     except ValidationError as e:
         for problem in e.errors():
             name = ".".join(str(part) for part in problem["loc"]).upper() or "SETTINGS"

@@ -175,6 +175,24 @@ def test_candidates_are_counted_by_strategy_and_a_broken_one_is_not_a_count() ->
     assert _value("alpaca_candidate_errors_total") == errors + 1
 
 
+def test_the_time_since_which_the_earnings_are_unknown_starts_once_and_ends_with_an_answer() -> (
+    None
+):
+    name = "alpaca_earnings_unknown_since_timestamp_seconds"
+    metrics.earnings_looked_up(True)
+    assert _value(name) == 0
+
+    metrics.earnings_looked_up(False, when=100.0)
+    metrics.earnings_looked_up(False, when=900.0)  # still the same outage
+    assert _value(name) == 100.0
+
+    metrics.earnings_looked_up(True)
+    assert _value(name) == 0
+    metrics.earnings_looked_up(False, when=2000.0)
+    assert _value(name) == 2000.0
+    metrics.earnings_looked_up(True)
+
+
 @pytest.mark.parametrize(
     "call",
     [
@@ -185,6 +203,7 @@ def test_candidates_are_counted_by_strategy_and_a_broken_one_is_not_a_count() ->
         lambda: metrics.protection_checked(1),
         lambda: metrics.reconciled(),
         lambda: metrics.candidate_pass({"a": 1}, 1),
+        lambda: metrics.earnings_looked_up(True),
     ],
 )
 def test_a_metric_that_breaks_never_breaks_the_caller(call: Any) -> None:
@@ -208,6 +227,7 @@ def test_a_metric_that_breaks_never_breaks_the_caller(call: Any) -> None:
         "RECONCILE_TIMESTAMP",
         "CANDIDATE_SIGNALS",
         "CANDIDATE_ERRORS",
+        "EARNINGS_UNKNOWN_SINCE",
     ]
     with patch.multiple(metrics, **{n: Broken() for n in names}):
         assert call() is None  # no exception

@@ -263,6 +263,18 @@ def test_only_trader_observe_and_paper3_reach_the_oracle_and_only_paper3_obeys_i
         assert "ORACLE_SIGNAL_ID_SUFFIX" not in services[name]["environment"], name
 
 
+def test_the_loops_that_record_the_signal_context_and_only_they_get_the_earnings_key() -> None:
+    services = _compose()
+    environments = {name: service.get("environment", {}) for name, service in services.items()}
+    recorders = {name for name, env in environments.items() if "SIGNAL_CONTEXT_ENABLED" in env}
+    assert recorders == {"trader", "observe", "paper3"}
+    for name, env in environments.items():
+        if name in recorders:
+            assert env["FINNHUB_API_KEY"] == "${FINNHUB_API_KEY:-}", name  # never the key itself
+        else:
+            assert "FINNHUB_API_KEY" not in env, name
+
+
 def test_trader_and_paper3_trade_the_same_list_because_they_share_one_verdict_per_signal() -> None:
     """paper3 shares the backend's cache with trader (no ORACLE_SIGNAL_ID_SUFFIX). That is sound only
     while both ask about the same signals, i.e. while they have the same watchlist; if one of them gets

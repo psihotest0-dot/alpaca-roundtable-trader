@@ -429,3 +429,26 @@ tests:
       - eval_time: 40m
         alertname: AlpacaCandidatePassBroke
         exp_alerts: []
+
+  - name: an earnings calendar that stays unreadable fires and a short failure does not
+    interval: 1m
+    input_series:
+      - series: 'alpaca_earnings_unknown_since_timestamp_seconds{job="alpaca-trader", instance="host.docker.internal:9102", service="observer"}'
+        values: "0x4 300x9 0x4 1200x60"
+      - series: 'alpaca_earnings_unknown_since_timestamp_seconds{job="alpaca-trader", instance="host.docker.internal:9103", service="paper3"}'
+        values: "300x90"
+    alert_rule_test:
+      - eval_time: 45m
+        alertname: AlpacaEarningsCalendarDown
+        exp_alerts: []
+      - eval_time: 55m
+        alertname: AlpacaEarningsCalendarDown
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              job: alpaca-trader
+              instance: host.docker.internal:9102
+              service: observer
+            exp_annotations:
+              summary: "The earnings calendar cannot be read; signals are recorded without their earnings dates"
+              description: "Trading is not affected, but variant 21 loses every signal recorded like this. `docker compose logs observe | grep 'earnings calendar'` shows the error: a timeout is the source, 401 or 403 is FINNHUB_API_KEY in the bot's .env, 429 is too many calls."

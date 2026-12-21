@@ -21,6 +21,7 @@ import pandas as pd
 
 from trading_system.data.bars import normalize_bars
 from trading_system.data.earnings_calendar import EarningsCalendar
+from trading_system.observability import metrics
 from trading_system.domain.models import StrategySignal
 from trading_system.strategy.config import StrategyConfig
 from trading_system.strategy.trend import calculate_indicators
@@ -192,7 +193,9 @@ class ContextRecorder:
         except Exception as e:
             logger.warning(f"Could not look up earnings for {symbol}: {type(e).__name__}: {e}")
             self.errors += 1
+            metrics.earnings_looked_up(False)
             return {"earnings_known": False, "earnings_in_2_sessions": None, "earnings_dates": []}
+        metrics.earnings_looked_up(info.known)
         return {
             "earnings_known": info.known,
             "earnings_in_2_sessions": info.in_2_sessions,

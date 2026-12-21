@@ -111,6 +111,14 @@ CANDIDATE_ERRORS = Counter(
     "alpaca_candidate_errors_total", "Passes in which a candidate could not be run"
 )
 
+# The earnings dates in the signal context (data/earnings_calendar.py). In December 2026 the source was
+# down for a week and only the log said so. 0 is also "not asked yet since the start": a loop asks only
+# when it has a signal, so an outage shows from the first signal after a restart.
+EARNINGS_UNKNOWN_SINCE = Gauge(
+    "alpaca_earnings_unknown_since_timestamp_seconds",
+    "Unix time since which no signal's earnings dates could be read, 0 while they can (or none was asked)",
+)
+
 # --- defined but set by nothing yet: NOT published ---------------------------------------------
 # Exposing these at 0 would say "fine" about things nobody measures. Move one into the published
 # block, with the code that sets it and a test, when it is wired.
@@ -234,6 +242,20 @@ def candidate_pass(counts: dict[str, int], errors: int) -> None:
             CANDIDATE_SIGNALS.labels(strategy=strategy).inc(count)
     if errors:
         CANDIDATE_ERRORS.inc(errors)
+
+
+_earnings_unknown_since = 0.0
+
+
+@_safely
+def earnings_looked_up(known: bool, when: Optional[float] = None) -> None:
+    """A signal's earnings dates were looked up; `known`: the calendar could be read for all its days."""
+    global _earnings_unknown_since
+    if known:
+        _earnings_unknown_since = 0.0
+    elif not _earnings_unknown_since:
+        _earnings_unknown_since = time.time() if when is None else when
+    EARNINGS_UNKNOWN_SINCE.set(_earnings_unknown_since)
 
 
 def start_metrics_server(port: int = 9100, host: str = "127.0.0.1") -> None:

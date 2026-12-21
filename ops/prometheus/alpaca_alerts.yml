@@ -126,3 +126,17 @@ groups:
         annotations:
           summary: "A strategy candidate could not be run on a bar"
           description: "The observer journals the candidates' signals for the forward test; a pass in which one broke leaves a hole in it. `docker compose logs observe | grep -i candidate` shows the error."
+
+      # The earnings dates journalled with every signal (research plan, section 16.1; variant 21 lives on
+      # them). In December 2026 the source stopped answering and for a week every signal was recorded with
+      # "not known": a hole in the record that cannot be filled afterwards. The gauge is the time since
+      # which nothing could be read, and 0 while it can. The observer only: it has by far the most
+      # signals, and the three loops share the source and its cache file. Half an hour is three tries.
+      - alert: AlpacaEarningsCalendarDown
+        expr: alpaca_earnings_unknown_since_timestamp_seconds{service="observer"} > 0
+        for: 30m
+        labels:
+          severity: warning
+        annotations:
+          summary: "The earnings calendar cannot be read; signals are recorded without their earnings dates"
+          description: "Trading is not affected, but variant 21 loses every signal recorded like this. `docker compose logs observe | grep 'earnings calendar'` shows the error: a timeout is the source, 401 or 403 is FINNHUB_API_KEY in the bot's .env, 429 is too many calls."

@@ -250,6 +250,22 @@ def test_without_a_calendar_or_with_a_broken_one_the_earnings_are_not_known_not_
     assert rec.errors == 1
 
 
+def test_an_unknown_earnings_date_is_reported_to_the_metrics(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """For a week in December 2026 every date was unknown and nothing said so."""
+    told: list[bool] = []
+    monkeypatch.setattr("trading_system.observability.metrics.earnings_looked_up", told.append)
+
+    unknown = FakeCalendar(EarningsInfo(known=False, in_2_sessions=None))
+    known = FakeCalendar(EarningsInfo(known=True, in_2_sessions=False))
+    broken = FakeCalendar(RuntimeError("down"))
+    for calendar in (unknown, broken, known, None):  # None: no calendar, so nothing was asked
+        recorder(FakeAudit(), calendar=calendar).record([signal()], {"AAA": bars_15m()}, WHEN)
+
+    assert told == [False, False, True]
+
+
 def test_spy_that_cannot_be_read_leaves_the_fields_empty_and_is_tried_again() -> None:
     audit = FakeAudit()
     calls: list[int] = []

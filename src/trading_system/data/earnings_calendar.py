@@ -1,10 +1,15 @@
 """Who reports earnings on which day (docs/strategy-research-plan.md, section 16.1).
 
-The source is the public earnings calendar of Nasdaq (`api.nasdaq.com/api/calendar/earnings`): not an
-official feed, it can be wrong or missing, and it answers one day at a time. This module is a RECORD
-of what that page said, kept in a small JSON file shared by the containers (`var/earnings_calendar.json`).
-It is read-only for the trading: nothing here can refuse a signal, and a page that cannot be read is
-`known = False`, never "no report".
+Two sources, both asked one day at a time; `source_for` picks one:
+
+* **Finnhub** (`finnhub.io/api/v1/calendar/earnings`), when `FINNHUB_API_KEY` is set. An API meant for
+  programs, with a free key.
+* The public page of **Nasdaq** (`api.nasdaq.com/api/calendar/earnings`) otherwise: not an official
+  feed. In December 2026 it stopped answering this PC altogether (every read timed out).
+
+This module is a RECORD of what the source said, kept in a small JSON file shared by the containers
+(`var/earnings_calendar.json`). It is read-only for the trading: nothing here can refuse a signal, and
+a source that cannot be read is `known = False`, never "no report".
 
 A day in the future is read once; today is read again after `REFRESH_TODAY` (the list is mostly fixed,
 the refresh only catches a late addition); a day in the past is never read again.
@@ -26,7 +31,9 @@ logger = logging.getLogger(__name__)
 URL = "https://api.nasdaq.com/api/calendar/earnings?date={day}"
 USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/120 Safari/537.36"
 REFRESH_TODAY = timedelta(hours=6)
-RETRY_AFTER_FAILURE = timedelta(minutes=10)  # one failed day is not asked again for this long
+RETRY_AFTER_FAILURE = timedelta(minutes=10)  # a failed day (or source) is not asked for this long
+FINNHUB_URL = "https://finnhub.io/api/v1/calendar/earnings?from={day}&to={day}"
+TIMEOUT_SECONDS = 8
 MARKET_TZ = ZoneInfo("America/New_York")
 
 PRE = "pre"  # before the open: the price already holds it when the session starts
@@ -34,16 +41,19 @@ AFTER = "after"
 UNKNOWN = "unknown"  # the page does not say; treated like after the close
 _TIMING = {"time-pre-market": PRE, "time-after-hours": AFTER, "time-not-supplied": UNKNOWN}
 
+# Finnhub's words. "dmh" (during the session) and an empty hour are UNKNOWN: like after the close.
+_FINNHUB_TIMING = {"bmo": PRE, "amc": AFTER}
+
 Fetch = Callable[[date], Mapping[str, str]]
 
 
 def fetch_day(day: date) -> dict[str, str]:
-    """symbol -> timing for one day, from the page. Raises on a reply that is not what it should be."""
+    """symbol -> timing for one day, from Nasdaq's page. Raises on a reply that is not what it should be."""
     request = urllib.request.Request(
         URL.format(day=day.isoformat()),
         headers={"User-Agent": USER_AGENT, "Accept": "application/json"},
     )
-    with urllib.request.urlopen(request, timeout=8) as reply:  # noqa: S310 (a fixed https URL)
+    with urllib.request.urlopen(request, timeout=TIMEOUT_SECONDS) as reply:  # noqa: S310 (a fixed https URL)
         body = json.load(reply)
     if not isinstance(body, dict) or (body.get("status") or {}).get("rCode") != 200:
         raise ValueError("the earnings calendar did not answer with rCode 200")
@@ -56,6 +66,41 @@ def fetch_day(day: date) -> dict[str, str]:
         if symbol:
             out[symbol] = _TIMING.get(str(row.get("time", "")), UNKNOWN)
     return out
+
+
+def finnhub_day(api_key: str) -> Fetch:
+    """`fetch_day` from Finnhub. The key goes in a header, never in the address, which errors and logs
+    repeat; and no part of a reply that is not understood is repeated either."""
+
+    def fetch(day: date) -> dict[str, str]:
+        request = urllib.request.Request(
+            FINNHUB_URL.format(day=day.isoformat()),
+            headers={
+                "X-Finnhub-Token": api_key,
+                "Accept": "application/json",
+                "User-Agent": "earnings-calendar-client",
+            },
+        )
+        with urllib.request.urlopen(request, timeout=TIMEOUT_SECONDS) as reply:  # noqa: S310
+            body = json.load(reply)
+        rows = body.get("earningsCalendar") if isinstance(body, dict) else None
+        if not isinstance(rows, list):  # an empty list is an answer (a holiday), its absence is not
+            raise ValueError("Finnhub did not answer with an earnings calendar")
+        out: dict[str, str] = {}
+        for row in rows:
+            symbol = str(row.get("symbol") or "").strip().upper()
+            if symbol and row.get("date") == day.isoformat():
+                out[symbol] = _FINNHUB_TIMING.get(str(row.get("hour") or "").lower(), UNKNOWN)
+        return out
+
+    return fetch
+
+
+def source_for(finnhub_api_key: str) -> Fetch:
+    """Finnhub when there is a key for it, else Nasdaq's page. One source at a time, not a chain: the
+    record is of one calendar, and a fallback that is down would cost its timeout on every bar."""
+    key = finnhub_api_key.strip()
+    return finnhub_day(key) if key else fetch_day
 
 
 def next_weekdays(day: date, count: int) -> list[date]:
@@ -87,6 +132,7 @@ class EarningsCalendar:
         self._fetch = fetch or fetch_day
         self._clock = clock or (lambda: datetime.now(timezone.utc))
         self._failed_at: dict[date, datetime] = {}
+        self._down_at: Optional[datetime] = None  # when the source itself last did not answer
 
     # ------------------------------------------------------------------ cache file
 
@@ -125,16 +171,20 @@ class EarningsCalendar:
             if not stale:
                 rows = entry["rows"]
                 return dict(rows) if isinstance(rows, dict) else None
-        failed = self._failed_at.get(day)
-        if failed is not None and now - failed < RETRY_AFTER_FAILURE:
-            return dict(entry["rows"]) if entry is not None else None
+        for failed in (self._failed_at.get(day), self._down_at):
+            if failed is not None and now - failed < RETRY_AFTER_FAILURE:
+                return dict(entry["rows"]) if entry is not None else None
         try:
             rows = dict(self._fetch(day))
         except Exception as e:  # a page that cannot be read is "not known", and the loop goes on
             self._failed_at[day] = now
+            # A timeout, no connection or an HTTP refusal is about the source, not about this day.
+            if isinstance(e, OSError):
+                self._down_at = now
             logger.warning(f"Could not read the earnings calendar for {day}: {e}")
             return dict(entry["rows"]) if entry is not None else None
         self._failed_at.pop(day, None)
+        self._down_at = None
         cache[day.isoformat()] = {"fetched_at": now.isoformat(), "rows": rows}
         self._save(cache, today)
         return rows

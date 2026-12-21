@@ -138,6 +138,23 @@ def test_no_file_no_warnings(tmp_path: Path) -> None:
     assert unknown_key_warnings(str(tmp_path / "missing.env")) == []
 
 
+# --- the earnings calendar's key -------------------------------------------------------------
+
+
+def test_a_signal_context_without_a_key_for_the_earnings_is_warned_about(tmp_path: Path) -> None:
+    report = check_config(_env(tmp_path, **KEYS, SIGNAL_CONTEXT_ENABLED="true"))
+
+    assert report.valid  # the record is poorer, the trading is the same
+    [warning] = report.warnings
+    assert warning.startswith("FINNHUB_API_KEY is not set")
+
+
+def test_with_the_key_or_without_the_context_nothing_is_said_about_earnings(tmp_path: Path) -> None:
+    with_key = {"SIGNAL_CONTEXT_ENABLED": "true", "FINNHUB_API_KEY": "abc123"}
+    assert check_config(_env(tmp_path, **KEYS, **with_key)).warnings == []
+    assert check_config(_env(tmp_path, **KEYS)).warnings == []
+
+
 # --- the Oracle's token and address ----------------------------------------------------------
 
 ORACLE_ON = {"ORACLE_ENABLED": "true", "ORACLE_PROVIDER": "backend"}
