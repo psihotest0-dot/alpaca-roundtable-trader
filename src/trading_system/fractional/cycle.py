@@ -439,7 +439,9 @@ class FractionalCycle:
             filled_at = getattr(fresh, "filled_at", None)
             if filled_at is not None:
                 moment = filled_at if filled_at.tzinfo else filled_at.replace(tzinfo=timezone.utc)
-                self._unprotected_since.setdefault(order.symbol, min(moment, now))
+                # Not `now`: that is the start of the pass, a minute or more before the order went out
+                # (until 2026-12-22 the gap was counted from it). Alpaca's clock may be a little ahead.
+                self._unprotected_since.setdefault(order.symbol, min(moment, self._clock()))
             self._manage_positions(self._clock())
         return _text(fresh.status)
 
@@ -600,6 +602,8 @@ class FractionalCycle:
                 now,
             )
             return
+        # Alpaca has taken the stop at this moment; `now` is from before the account was read.
+        gap = None if since is None else max((self._clock() - since).total_seconds(), 0.0)
         self._journal(
             "fractional_stop_placed",
             {
@@ -607,7 +611,7 @@ class FractionalCycle:
                 "quantity": str(missing),
                 "stop_price": str(stop),
                 "market_open": market_open,
-                "gap_seconds": (now - since).total_seconds() if since is not None else None,
+                "gap_seconds": gap,
                 "covered_before": str(quantity - missing),
             },
             now,

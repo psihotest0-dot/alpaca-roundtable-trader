@@ -40,6 +40,7 @@ class SecondAccount:
         self.equity = equity
         self.market_open = True
         self.fill_entries = False
+        self.filled_at = NOW
         self.reject_entries = False  # Alpaca takes the buy and rejects it at once
         self.stop_error: Exception | None = None
         self.not_fractionable: set[str] = set()
@@ -225,7 +226,7 @@ class SecondAccount:
             stop_price=None if stop is None else str(stop),
             filled_qty=qty if filled else "0",
             filled_avg_price=(str(limit) if filled and limit is not None else None),
-            filled_at=NOW if filled else None,
+            filled_at=self.filled_at if filled else None,
         )
         self.orders[order.id] = order
         return order
@@ -375,6 +376,38 @@ def test_a_filled_entry_gets_its_stop_at_once_from_the_real_entry_price(
     assert fill["filled_qty"] == str(position.qty)
     (placed,) = _events(session_factory, "fractional_stop_placed")
     assert placed["symbol"] == "MSFT" and placed["gap_seconds"] is not None
+
+
+def test_the_gap_to_the_stop_counts_from_the_fill_and_not_from_the_start_of_the_pass(
+    make_cycle: Any, session_factory: Any
+) -> None:
+    """A pass spends a minute on downloading bars before the order goes out. Counted from the start of
+    the pass the trial's report said 101 s without a stop where Alpaca's own times say 3 s."""
+    broker = SecondAccount()
+    broker.fill_entries = True
+    setup = make_cycle(broker=broker)
+    # The order fills 100 s after the pass began, and the stop is in 3 s later.
+    broker.filled_at = NOW + timedelta(seconds=100)
+    setup.cycle._clock = lambda: NOW + timedelta(seconds=103)
+
+    _entries(setup)
+
+    (placed,) = _events(session_factory, "fractional_stop_placed")
+    assert placed["gap_seconds"] == 3
+
+
+def test_a_fill_stamped_ahead_of_this_clock_is_no_negative_gap(
+    make_cycle: Any, session_factory: Any
+) -> None:
+    broker = SecondAccount()
+    broker.fill_entries = True
+    setup = make_cycle(broker=broker)
+    broker.filled_at = NOW + timedelta(seconds=2)  # Alpaca's clock is a little ahead of the PC's
+
+    _entries(setup)
+
+    (placed,) = _events(session_factory, "fractional_stop_placed")
+    assert placed["gap_seconds"] == 0
 
 
 def test_an_entry_that_has_not_filled_gets_no_stop_yet(make_cycle: Any) -> None:

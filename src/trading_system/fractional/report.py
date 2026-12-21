@@ -19,6 +19,7 @@ MIN_ENTRIES = 15
 MAX_GAP_SECONDS = 120.0  # fill to first stop
 OPENING_GRACE = timedelta(minutes=5)  # after 09:30 New York the first look may take this long
 GROSS_CEILING = 0.20
+SAME_MOMENT = timedelta(milliseconds=5)
 
 
 @dataclass
@@ -34,6 +35,7 @@ class Report:
     unprotected_episodes: int = 0
     late_gaps: list[float] = field(default_factory=list)  # gaps over the limit, outside the opening
     gaps: list[float] = field(default_factory=list)
+    pass_start_gaps: int = 0  # rows from before 2026-12-22 that measured the pass, not the gap
     stops_refused: int = 0
     target_sales: int = 0
     stop_sales: int = 0
@@ -103,8 +105,10 @@ def build(audit: Any, now: datetime) -> Report:
     report.entries = len(events("fractional_entry")) - entries_rejected
     for _, d in events("fractional_refused"):
         report.refused[str(d.get("reason", ""))[:60]] += 1
-    for _, d in events("fractional_fill"):
+    pass_starts: dict[str, list[datetime]] = {}
+    for when, d in events("fractional_fill"):
         report.fills += 1
+        pass_starts.setdefault(str(d.get("symbol")), []).append(when)
         report.versus_limit.append(float(d["versus_limit_pct"]))
         report.versus_reference.append(float(d["versus_reference_pct"]))
     report.stale_cancelled = len(events("fractional_entry_cancelled"))
@@ -114,8 +118,15 @@ def build(audit: Any, now: datetime) -> Report:
         gap = d.get("gap_seconds")
         if gap is None:
             continue
-        report.gaps.append(float(gap))
         started = when - timedelta(seconds=float(gap))
+        # A fill is journalled with the time its pass began. A gap that began at that very moment is
+        # one of those counted from the start of the pass (until 2026-12-22): it holds the download of
+        # the bars, not the time the shares stood without a stop.
+        begun = pass_starts.get(str(d.get("symbol")), [])
+        if any(abs(started - moment) < SAME_MOMENT for moment in begun):
+            report.pass_start_gaps += 1
+            continue
+        report.gaps.append(float(gap))
         if float(gap) > MAX_GAP_SECONDS and not _opening_grace(started):
             report.late_gaps.append(float(gap))
     report.stops_refused = len(events("fractional_stop_refused"))
@@ -154,6 +165,12 @@ def format_report(r: Report) -> str:
         + (
             f"; gap from fill or notice to stop: median {median(r.gaps):.0f} s, longest {max(r.gaps):.0f} s"
             if r.gaps
+            else ""
+        )
+        + (
+            f"; {r.pass_start_gaps} older gap(s) left out (counted from the start of the pass, "
+            "docs/fractional-paper-trial.md, section 3)"
+            if r.pass_start_gaps
             else ""
         ),
         f"  stops refused by Alpaca: {r.stops_refused}; sold at the target: {r.target_sales}; "

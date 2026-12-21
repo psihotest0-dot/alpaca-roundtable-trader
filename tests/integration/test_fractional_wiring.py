@@ -132,6 +132,35 @@ def test_a_long_gap_outside_the_opening_fails_the_trial_but_one_at_the_opening_d
     assert "NOT ready" in format_report(report) and "without a stop" in format_report(report)
 
 
+def test_a_gap_measured_from_the_start_of_the_pass_is_left_out_and_said(
+    session_factory: Any,
+) -> None:
+    """Until 2026-12-22 the gap after an entry began at the start of the pass, which is also the time on
+    the `fractional_fill` row. Such a row says how long the pass took, not how long the stop did."""
+    audit = _journal(session_factory)
+    _fill_days(audit, days=20, entries=15)
+    began = datetime(2026, 11, 10, 17, 0, 30, 123456, tzinfo=timezone.utc)
+    fill = {"symbol": "KO", "versus_limit_pct": "-0.1", "versus_reference_pct": "0"}
+    audit.record("fractional_fill", fill, when=began)
+    audit.record(
+        "fractional_stop_placed",
+        {"symbol": "KO", "gap_seconds": 126.539148},
+        when=began + timedelta(seconds=126.539148),
+    )
+    # The same length on another symbol did not begin at a pass: it is a real gap and still counts.
+    audit.record(
+        "fractional_stop_placed",
+        {"symbol": "PEP", "gap_seconds": 126.539148},
+        when=began + timedelta(seconds=126.539148),
+    )
+
+    report = build(audit, NOW + timedelta(days=60))
+
+    assert report.stops_placed == 2 and report.pass_start_gaps == 1
+    assert report.late_gaps == [126.539148] == report.gaps
+    assert "1 older gap(s) left out" in format_report(report)
+
+
 def test_a_halt_a_refusal_a_sale_problem_or_too_much_gross_each_fail_the_trial(
     session_factory: Any,
 ) -> None:
