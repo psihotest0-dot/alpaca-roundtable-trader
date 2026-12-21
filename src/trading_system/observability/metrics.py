@@ -75,6 +75,11 @@ ORACLE_ANSWERS = Counter(
 
 # The account, as the live loop sees it after each look for entries.
 ACCOUNT_EQUITY = Gauge("alpaca_account_equity", "Equity of the account in dollars")
+# From the journal, so it outlives a restart. The fall from it is `1 - equity / peak`: with nothing set
+# yet that is 0/0, which is no number and fires no alert.
+ACCOUNT_PEAK_EQUITY = Gauge(
+    "alpaca_account_peak_equity", "Highest equity the account has had, in dollars"
+)
 ACTIVE_POSITIONS = Gauge("alpaca_active_positions", "Number of open positions")
 GROSS_EXPOSURE = Gauge(
     "alpaca_gross_exposure", "Total gross exposure as a fraction of account equity"
@@ -215,8 +220,13 @@ def rejected(reason: str) -> None:
 
 
 @_safely
-def account(equity: float, positions: int, gross_exposure: float) -> None:
+def account(
+    equity: float, positions: int, gross_exposure: float, peak_equity: Optional[float] = None
+) -> None:
+    """`peak_equity` None (the journal could not be read) leaves the last known peak alone."""
     ACCOUNT_EQUITY.set(equity)
+    if peak_equity is not None:
+        ACCOUNT_PEAK_EQUITY.set(peak_equity)
     ACTIVE_POSITIONS.set(positions)
     GROSS_EXPOSURE.set(gross_exposure)
 

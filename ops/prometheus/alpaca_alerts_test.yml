@@ -452,3 +452,66 @@ tests:
             exp_annotations:
               summary: "The earnings calendar cannot be read; signals are recorded without their earnings dates"
               description: "Trading is not affected, but variant 21 loses every signal recorded like this. `docker compose logs observe | grep 'earnings calendar'` shows the error: a timeout is the source, 401 or 403 is FINNHUB_API_KEY in the bot's .env, 429 is too many calls."
+
+  # The peak is 1000. Equity: 960 (4 % down), 940 for 10 minutes (too short), 960, then 940 for an hour
+  # (fires after 15 minutes), 960 for 2 hours (still firing: within the day), 910 (the second line).
+  - name: a fall from the peak fires at each line and a short dip does not
+    interval: 1m
+    input_series:
+      - series: 'alpaca_account_equity{job="alpaca-trader", instance="host.docker.internal:9103", service="paper3"}'
+        values: "960x9 940x9 960x9 940x59 960x119 910x59"
+      - series: 'alpaca_account_peak_equity{job="alpaca-trader", instance="host.docker.internal:9103", service="paper3"}'
+        values: "1000x300"
+    alert_rule_test:
+      - eval_time: 29m
+        alertname: AlpacaPaper3Drawdown
+        exp_alerts: []
+      - eval_time: 50m
+        alertname: AlpacaPaper3Drawdown
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              job: alpaca-trader
+              instance: host.docker.internal:9103
+              service: paper3
+            exp_annotations:
+              summary: "paper3's account is 6% below its highest value"
+              description: "The line is 5 %, the next one 8 %. For information: the bot goes on trading and the positions keep their stops. `docker compose exec paper3 python -m trading_system paper-report` shows the closed trades. `pause-entries` stops new entries. If the paper account was reset at Alpaca, the old peak is still in paper3.db."
+      - eval_time: 200m
+        alertname: AlpacaPaper3DrawdownDeep
+        exp_alerts: []
+      - eval_time: 240m
+        alertname: AlpacaPaper3DrawdownDeep
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              job: alpaca-trader
+              instance: host.docker.internal:9103
+              service: paper3
+            exp_annotations:
+              summary: "paper3's account is 9% below its highest value (line: 8 %)"
+              description: "Time to decide whether the test goes on as it is. The bot does not stop by itself: `docker compose exec paper3 python -m trading_system pause-entries` stops new entries, and the open positions keep their stops."
+
+  # Just started: the gauges are 0 until the first look at the account; then the equity is there and the
+  # journal cannot be read (no peak). The trader's account is not watched.
+  - name: a fall is not made up from numbers that are not there
+    interval: 1m
+    input_series:
+      - series: 'alpaca_account_equity{job="alpaca-trader", instance="host.docker.internal:9103", service="paper3"}'
+        values: "0x29 960x60"
+      - series: 'alpaca_account_peak_equity{job="alpaca-trader", instance="host.docker.internal:9103", service="paper3"}'
+        values: "0x90"
+      - series: 'alpaca_account_equity{job="alpaca-trader", instance="host.docker.internal:9101", service="trader"}'
+        values: "500x90"
+      - series: 'alpaca_account_peak_equity{job="alpaca-trader", instance="host.docker.internal:9101", service="trader"}'
+        values: "1000x90"
+    alert_rule_test:
+      - eval_time: 25m
+        alertname: AlpacaPaper3Drawdown
+        exp_alerts: []
+      - eval_time: 80m
+        alertname: AlpacaPaper3Drawdown
+        exp_alerts: []
+      - eval_time: 80m
+        alertname: AlpacaPaper3DrawdownDeep
+        exp_alerts: []

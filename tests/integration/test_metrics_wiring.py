@@ -150,6 +150,39 @@ def test_an_account_that_cannot_be_read_is_a_missing_number_and_nothing_more(
     assert _value("alpaca_account_equity") == metrics_equity  # the number is simply not updated
 
 
+def test_the_peak_comes_from_the_journal_and_so_outlives_a_restart(run_cycle: RunCycle) -> None:
+    run_cycle(equity="100000")
+    assert _value("alpaca_account_peak_equity") == 100000.0
+
+    after_a_restart = run_cycle(equity="99000")  # a new cycle on the same database
+    assert _value("alpaca_account_equity") == 99000.0
+    assert _value("alpaca_account_peak_equity") == 100000.0
+
+    for equity, peak in (("101000", 101000.0), ("98000", 101000.0)):  # and it follows a new high
+        after_a_restart.broker.equity = equity
+        after_a_restart.cycle._publish_account()
+        assert _value("alpaca_account_peak_equity") == peak
+
+
+def test_a_journal_that_cannot_be_read_costs_the_peak_and_not_the_equity(
+    run_cycle: RunCycle, caplog: pytest.LogCaptureFixture
+) -> None:
+    from trading_system.observability import metrics
+
+    def break_the_journal(cycle: Any) -> None:
+        cycle.audit_repo.highest = lambda *_: _raises(OSError("disk"))()
+
+    metrics.ACCOUNT_PEAK_EQUITY.set(0)
+    ran = run_cycle(equity="100000", tweak=break_the_journal)
+
+    assert _value("alpaca_account_equity") == 100000.0
+    assert _value("alpaca_account_peak_equity") == 0  # not known, and not "at its highest"
+    assert any("highest equity" in r.getMessage() for r in caplog.records)
+    del ran.cycle.audit_repo.highest  # readable again: the next look finds it
+    ran.cycle._publish_account()
+    assert _value("alpaca_account_peak_equity") == 100000.0
+
+
 def _raises(error: Exception) -> Callable[[], Any]:
     def call() -> Any:
         raise error

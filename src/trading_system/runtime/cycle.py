@@ -169,6 +169,7 @@ class TradingCycle:
         self.oracle = oracle
         self.risk_repo = risk_repo
         self._account_published = float("-inf")  # time.monotonic() of the last publish
+        self._peak_equity: Optional[float] = None  # read from the journal at the first publish
         self.audit_repo = audit_repo
         self.alerts = alerts
         self.news = news  # the news cache (storage/news.py); None: the Oracle is given no news
@@ -216,9 +217,26 @@ class TradingCycle:
             equity = float(_amount(self.broker.get_account().equity, "the account's equity"))
             positions = self.broker.get_positions()
             gross = sum(abs(float(p.market_value)) for p in positions)
-            metrics.account(equity, len(positions), gross / equity if equity else 0.0)
+            metrics.account(
+                equity, len(positions), gross / equity if equity else 0.0, self._peak(equity)
+            )
         except Exception as e:
             logger.debug(f"Could not publish the account's metrics: {e}")
+
+    def _peak(self, equity: float) -> Optional[float]:
+        """The highest equity the account has had: by the journal, which has one number per look for
+        entries since the first one, and by what this process has seen itself. None while the journal
+        cannot be read: "not known" must not look like "at its highest"."""
+        if self._peak_equity is None:
+            if self.audit_repo is None:
+                return None
+            try:
+                self._peak_equity = self.audit_repo.highest("entries_cycle", "equity") or equity
+            except Exception as e:
+                logger.warning(f"Could not read the account's highest equity: {e}")
+                return None
+        self._peak_equity = max(self._peak_equity, equity)
+        return self._peak_equity
 
     def _journal(self, now: datetime, bar_start: datetime, report: EntriesReport) -> None:
         if self.audit_repo is None:

@@ -144,6 +144,14 @@ def test_a_rejection_reason_cannot_make_a_new_series_out_of_a_number() -> None:
     assert _value("alpaca_rejected_signals_total", {"reason": "x" * 80}) >= 1
 
 
+def test_an_unknown_peak_leaves_the_last_known_one() -> None:
+    metrics.account(95.0, 0, 0.0, peak_equity=100.0)
+    metrics.account(94.0, 0, 0.0)  # the journal could not be read this time
+
+    assert _value("alpaca_account_equity") == 94.0
+    assert _value("alpaca_account_peak_equity") == 100.0
+
+
 def test_the_account_the_protection_check_and_the_reconciliation_are_published() -> None:
     metrics.account(98765.5, 3, 0.12)
     metrics.protection_checked(2, when=777.0)

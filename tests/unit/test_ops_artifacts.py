@@ -104,6 +104,7 @@ def test_every_metric_and_label_in_an_expression_is_published(
 # "never set": a timestamp of 0 looks infinitely stale, an equity of 0 looks like a wiped account.
 TRADING_LOOPS_ONLY = (
     "alpaca_account_equity",
+    "alpaca_account_peak_equity",
     "alpaca_active_positions",
     "alpaca_gross_exposure",
     "alpaca_unprotected_positions",

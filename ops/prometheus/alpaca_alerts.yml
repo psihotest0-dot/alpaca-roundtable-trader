@@ -14,7 +14,8 @@
 #
 # Like the backend's rules these are DELIVERED since 2026-11-08: the backend's Alertmanager sends `critical` and
 # `warning` alerts to the owner's Telegram chat (`info` never), and the state is a row at
-# http://127.0.0.1:9090/alerts. Critical here: AlpacaLoopStalled, AlpacaUnprotectedPositions.
+# http://127.0.0.1:9090/alerts. Critical here: AlpacaLoopStalled, AlpacaUnprotectedPositions,
+# AlpacaPaper3DrawdownDeep.
 # Tests: alpaca_alerts_test.yml (run with promtool, see the header of that file).
 groups:
   - name: alpaca-trader
@@ -140,3 +141,29 @@ groups:
         annotations:
           summary: "The earnings calendar cannot be read; signals are recorded without their earnings dates"
           description: "Trading is not affected, but variant 21 loses every signal recorded like this. `docker compose logs observe | grep 'earnings calendar'` shows the error: a timeout is the source, 401 or 403 is FINNHUB_API_KEY in the bot's .env, 429 is too many calls."
+
+      # The account has fallen from its highest equity. Risk stops new entries after a loss of 2 % in one
+      # day; nothing says anything about a little lost every day. These two only tell: no order is
+      # placed, cancelled or closed because of them. The peak comes from the bot's journal, so a restart
+      # does not forget it; until it is read the difference is not a number and nothing fires. A fall
+      # can last for weeks, so the backend's Alertmanager repeats these two once a day (a route by
+      # alertname), and `keep_firing_for` makes one message out of a day of moving about the line.
+      - alert: AlpacaPaper3Drawdown
+        expr: 1 - alpaca_account_equity{service="paper3"} / alpaca_account_peak_equity{service="paper3"} > 0.05
+        for: 15m
+        keep_firing_for: 1d
+        labels:
+          severity: warning
+        annotations:
+          summary: "paper3's account is {{ $value | humanizePercentage }} below its highest value"
+          description: "The line is 5 %, the next one 8 %. For information: the bot goes on trading and the positions keep their stops. `docker compose exec paper3 python -m trading_system paper-report` shows the closed trades. `pause-entries` stops new entries. If the paper account was reset at Alpaca, the old peak is still in paper3.db."
+
+      - alert: AlpacaPaper3DrawdownDeep
+        expr: 1 - alpaca_account_equity{service="paper3"} / alpaca_account_peak_equity{service="paper3"} > 0.08
+        for: 15m
+        keep_firing_for: 1d
+        labels:
+          severity: critical
+        annotations:
+          summary: "paper3's account is {{ $value | humanizePercentage }} below its highest value (line: 8 %)"
+          description: "Time to decide whether the test goes on as it is. The bot does not stop by itself: `docker compose exec paper3 python -m trading_system pause-entries` stops new entries, and the open positions keep their stops."

@@ -54,6 +54,20 @@ def test_only_events_of_the_asked_type_come_back(session_factory: Any) -> None:
     assert [details for _, details in events] == [{"a": 1}]
 
 
+def test_the_highest_number_of_a_field_is_found_by_value_and_by_type(session_factory: Any) -> None:
+    journal = AuditRepository(session_factory)
+    assert journal.highest("entries_cycle", "equity") is None  # nothing recorded yet
+    journal.record("entries_cycle", {"equity": None}, when=NOON)
+    assert journal.highest("entries_cycle", "equity") is None  # the account could not be read
+
+    # The equity is kept as text, and as text "99999.5" is more than "100000.25".
+    for equity in ("99999.5", "100000.25", "5"):
+        journal.record("entries_cycle", {"equity": equity}, when=NOON)
+    journal.record("something_else", {"equity": "777777"}, when=NOON)
+
+    assert journal.highest("entries_cycle", "equity") == 100000.25
+
+
 def test_times_come_back_with_their_timezone(session_factory: Any) -> None:
     journal = AuditRepository(session_factory)
     journal.record("e", {}, when=NOON)

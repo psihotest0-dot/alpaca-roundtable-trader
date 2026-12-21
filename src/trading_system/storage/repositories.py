@@ -13,7 +13,8 @@ from decimal import Decimal
 from typing import Any, Optional, Sequence, cast
 
 import pandas as pd
-from sqlalchemy import delete, func, insert, select
+from sqlalchemy import Float, delete, func, insert, select
+from sqlalchemy import cast as sql_cast
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, sessionmaker
 
@@ -99,8 +100,8 @@ class RiskDecisionRepository:
 
 
 class AuditRepository:
-    """A journal of what the system did, one JSON object per event. Small and append-only:
-    the daily report reads it, nothing else depends on it."""
+    """A journal of what the system did, one JSON object per event. Small and append-only: the
+    reports read it, and the metrics take the account's highest equity from it."""
 
     def __init__(self, session_factory: SessionFactory):
         self._session_factory = session_factory
@@ -133,6 +134,16 @@ class AuditRepository:
                 .order_by(AuditEventModel.id)
             ).all()
             return [(_utc(cast(datetime, r.timestamp)), json.loads(str(r.details))) for r in rows]
+
+    def highest(self, event_type: str, field: str) -> Optional[float]:
+        """The largest number `field` has had in the details of the events of a type (it may be kept
+        as text), or None if no event has one."""
+        number = sql_cast(func.json_extract(AuditEventModel.details, f"$.{field}"), Float)
+        with self._session_factory() as session:
+            found = session.scalar(
+                select(func.max(number)).where(AuditEventModel.event_type == event_type)
+            )
+        return None if found is None else float(found)
 
 
 class OrderRepository:
