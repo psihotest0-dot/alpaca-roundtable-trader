@@ -207,6 +207,19 @@ def create_parser() -> argparse.ArgumentParser:
         "double the minimum.",
     )
 
+    # news-events command
+    events_parser = subparsers.add_parser(
+        "news-events",
+        help="Shows what the event register reads in the stored news (docs/oracle-provider-task.md, "
+        "section 5.8): counts by kind, a random sample to check by hand, and the earnings calendar's "
+        "reports it missed. No price is read.",
+    )
+    events_parser.add_argument("--days", type=int, default=30, help="How far back. Default: 30.")
+    events_parser.add_argument(
+        "--sample", type=int, default=0, help="Print this many random events with their quotes."
+    )
+    events_parser.add_argument("--seed", type=int, default=0, help="Which random sample.")
+
     # judge-candidates command
     subparsers.add_parser(
         "judge-candidates",
@@ -1045,6 +1058,11 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 judge,
                 judge_not_approved,
             )
+            from trading_system.oracle.yardstick import (
+                format_near_move,
+                format_rule_question,
+                judge_yardstick,
+            )
             from trading_system.storage.database import get_engine, get_session_factory
             from trading_system.storage.repositories import (
                 AuditRepository,
@@ -1074,9 +1092,40 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                     )
                 )
             )
+            by_rule, near_move = judge_yardstick(
+                factory, oracle_repo, candle_store, audit_repo, now
+            )
+            print()
+            print(format_rule_question(by_rule))
+            print()
+            print(format_near_move(near_move))
             return 0
         except Exception as e:
             print(f"judge-oracle error: {type(e).__name__}: {e}")
+            return 1
+
+    elif args.command == "news-events":
+        try:
+            from datetime import datetime, timezone
+            from pathlib import Path
+
+            from trading_system.data.company_names import COMPANY_NAMES
+            from trading_system.oracle.events_report import format_register, read_register
+            from trading_system.storage.news import open_news_store
+
+            settings = Settings()
+            store = open_news_store(settings.news_database_url, settings.database_url)
+            register = read_register(
+                store,
+                COMPANY_NAMES,
+                datetime.now(timezone.utc),
+                max(args.days, 1),
+                Path(settings.heartbeat_path).parent / "earnings_calendar.json",
+            )
+            print(format_register(register, args.sample, args.seed))
+            return 0
+        except Exception as e:
+            print(f"news-events error: {type(e).__name__}: {e}")
             return 1
 
     elif args.command == "judge-candidates":

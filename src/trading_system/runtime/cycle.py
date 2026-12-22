@@ -27,7 +27,9 @@ from trading_system.domain.models import (
     StrategySignal,
     TradingState,
 )
-from trading_system.oracle.contract import OracleNews
+from trading_system.oracle.contract import OracleNews, OracleRequest
+from trading_system.oracle.events import events_for
+from trading_system.oracle.facts import FACTS_EVENT, facts_of
 from trading_system.oracle.inputs import build_oracle_request
 from trading_system.observability import metrics
 from trading_system.oracle.news_input import select_news
@@ -533,7 +535,7 @@ class TradingCycle:
             bars_1h[signal.symbol],
             self.strategy_config,
             live_price=price,
-            news=news,
+            news=news or [],
             context={
                 "equity": float(account.equity),
                 "daily_pnl_pct": daily_pnl_pct,
@@ -543,6 +545,8 @@ class TradingCycle:
                 "take_profit_pct": self.settings.take_profit_pct * 100,
             },
         )
+        bar_close = Decimal(str(bars_15m[signal.symbol].iloc[-1]["close"]))
+        self._journal_facts(request, bar_close, price, now, news_known=news is not None)
         try:
             decision: OracleDecision = self.oracle.evaluate(request)
         except Exception as e:
@@ -560,15 +564,52 @@ class TradingCycle:
         )
         return decision
 
-    def _news_for(self, signal: StrategySignal, now: datetime) -> list[OracleNews]:
+    def _journal_facts(
+        self,
+        request: OracleRequest,
+        bar_close: Decimal,
+        price: Decimal,
+        now: datetime,
+        *,
+        news_known: bool,
+    ) -> None:
+        """One row of what is true at this question (docs/oracle-provider-task.md, section 5.5),
+        written before the answer. A record and never a condition: whatever breaks here, the
+        question is still put."""
+        if self.audit_repo is None:
+            return
+        symbol = request.signal.symbol
+        events = None
+        if self.news is not None:
+            try:
+                events = events_for(self.news, symbol, now)
+            except Exception as e:  # "unknown" in the row, never "clean"
+                logger.warning(f"Could not read the event register for {symbol}: {e}")
+        try:
+            details = facts_of(
+                request,
+                bar_close=bar_close,
+                price=price,
+                asked_at=datetime.now(timezone.utc),
+                news_known=news_known,
+                events=events,
+            )
+            self.audit_repo.record(FACTS_EVENT, details, when=now)
+        except Exception as e:
+            logger.warning(f"Could not journal the facts of the question about {symbol}: {e}")
+
+    def _news_for(self, signal: StrategySignal, now: datetime) -> Optional[list[OracleNews]]:
         """The news the Oracle may see about the signal's stock, and a line in the journal of
         which articles it was shown (so that its verdicts can be judged against them later). News
-        is a help and never a condition: a cache that cannot be read means no news, not no signal."""
+        is a help and never a condition: a cache that cannot be read means no news, not no signal.
+        None: there is no cache or it could not be read, so nobody knows whether there is news."""
+        if self.news is None:
+            return None
         try:
             news = select_news(self.news, signal.symbol, now)
         except Exception as e:
             logger.warning(f"Could not read the news for {signal.symbol}; asking without it: {e}")
-            return []
+            return None
         if news and self.audit_repo is not None:
             try:
                 self.audit_repo.record(
