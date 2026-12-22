@@ -23,7 +23,7 @@ from trading_system.risk.entry_plan import (
     atr_exit_percentages,
     build_entry_plan,
 )
-from trading_system.runtime.schedule import regular_session_mask
+from trading_system.runtime.schedule import is_regular_session, regular_session_mask
 from trading_system.storage.repositories import MarketBarRepository
 from trading_system.strategy.atr import atr_and_close
 
@@ -204,6 +204,26 @@ class SignalToPlay:
     symbol: str
     closed_bar: pd.Timestamp  # the start of the bar that closed and gave the signal (UTC)
     label: str
+    # When the model answered: the trade starts on the first session bar after it. None: on the bar
+    # after `closed_bar`, as the backtest and the candidates' judge do.
+    answered_at: pd.Timestamp | None = None
+
+
+def _entry_bar(signal: SignalToPlay, frame: pd.DataFrame) -> pd.Timestamp | None:
+    """The bar a signal's trade starts on, or None if the stock has no such bar.
+
+    With `answered_at` (docs/oracle-provider-task.md, section 5.9) it is the first regular-session bar
+    that STARTS after the answer: the next 15-minute mark, and when that mark is outside the session
+    (an answer during the last bar of the day) the stock's first session bar after it."""
+    if signal.answered_at is None:
+        entry = signal.closed_bar + BAR
+    else:
+        entry = signal.answered_at.floor(BAR) + BAR
+        if not is_regular_session(entry.to_pydatetime()):
+            later = frame.index[frame.index > entry]
+            later = later[regular_session_mask(pd.DatetimeIndex(later))]
+            return pd.Timestamp(later[0]) if len(later) else None
+    return entry if entry in frame.index else None
 
 
 @dataclass
@@ -226,7 +246,8 @@ def play_out(
     trail_pct: Decimal | None = None,
 ) -> PlayedOut:
     """Plays each signal out as the backtest would trade it: entry at the open of the bar after the
-    signal's bar, the entry plan of the live settings (limit buffer, stop, target), the backtest's
+    signal's bar (or after the model's answer, if the signal carries one: see `_entry_bar`), the entry
+    plan of the live settings (limit buffer, stop, target), the backtest's
     slippage and fee, and the first of stop and target the stored regular-session bars reach.
 
     One definition for every judge (the Oracle's and the candidates'). A trade that neither level has
@@ -259,8 +280,8 @@ def play_out(
         frame = bars.load([symbol], "15m", start=first.to_pydatetime()).get(symbol)
         last: ShadowTrade | None = None
         for signal in group:
-            entry_time = signal.closed_bar + BAR
-            if frame is None or entry_time not in frame.index:
+            entry_time = None if frame is None else _entry_bar(signal, frame)
+            if frame is None or entry_time is None:
                 out.no_bars += 1
                 continue
             if one_at_a_time and last is not None:

@@ -11,6 +11,7 @@ import pytest
 
 from tests.fixtures.research import stock_names
 from tests.fixtures.sessions import session_bar, session_bars_from, session_bars_until
+from trading_system.backtest.shadow import SignalToPlay, _entry_bar
 from trading_system.cli import main
 from trading_system.domain.enums import OracleVerdict, SignalDirection
 from trading_system.domain.models import OracleDecision, StrategySignal
@@ -392,6 +393,83 @@ def test_the_command_prints_the_counts(
     out = capsys.readouterr().out
     assert "asked about 9 signals; final answers 9 (5 approve, 4 veto)" in out
     assert "looks taken in this period: 0 of 2" in out and "verdict: no verdict" in out
+
+
+# ------------------------------------------------ where the trade of A starts (docs section 5.9)
+
+
+def _fall_then_flat(world: World, signal: StrategySignal, fall_slot: int) -> None:
+    """The stock falls 6 % (through the stop) on bar `fall_slot` of the first session and then rises
+    slowly to the target."""
+    index = session_bars_from(session_bar(FIRST_SIGNAL, 0, 0), 26 * 12)
+    closes = [100.0] * fall_slot
+    closes += [94.0 * 1.001**i for i in range(len(index) - fall_slot)]
+    arr = pd.Series(closes, index=index)
+    opens = arr.shift(1).fillna(100.0)
+    frame = pd.DataFrame(
+        {
+            "open": opens,
+            "high": pd.concat([opens, arr], axis=1).max(axis=1),
+            "low": pd.concat([opens, arr], axis=1).min(axis=1),
+            "close": arr,
+            "volume": 1000.0,
+        },
+        index=index.rename("timestamp"),
+    )
+    world.store.replace(str(signal.symbol), "15m", frame, adjustment="all", fetched_at=NOW)
+
+
+def test_a_fall_the_model_has_already_seen_is_not_in_the_trade_of_a_and_is_in_that_of_b(
+    world: World,
+) -> None:
+    """The signal's bar is slot 3, the model answers two minutes into slot 4 and the fall is all in
+    slot 4. The trade of A starts at slot 5, after the fall, and reaches its target; the trade of B
+    starts at slot 4, as when its first look was taken, and reaches its stop."""
+    closed = session_bar(FIRST_SIGNAL, 0, 3)
+    signal = world.add("VETO", answered_at=closed + timedelta(minutes=17), day=0)
+    assert signal.closed_bar_timestamp == closed
+    sample = judge_module.collect(world.factory, world.answers)
+    _fall_then_flat(world, signal, 4)
+
+    ((_, of_a, start_a),), _, _ = judge_module._shadow_pnl(sample, world.store, world.settings)
+    ((_, of_b, start_b),), _, _ = judge_module._not_approved_trades(
+        sample, world.store, world.settings
+    )
+
+    assert start_a == session_bar(FIRST_SIGNAL, 0, 5) and of_a > 0.04
+    assert start_b == session_bar(FIRST_SIGNAL, 0, 4) and of_b < -0.03
+
+
+@pytest.mark.parametrize(
+    ("answered", "starts"),
+    [
+        (session_bar(FIRST_SIGNAL, 0, 5) + timedelta(minutes=2), (0, 6)),
+        (
+            session_bar(FIRST_SIGNAL, 0, 5),
+            (0, 6),
+        ),  # a bar that starts AT the answer is not after it
+        (session_bar(FIRST_SIGNAL, 0, 25) + timedelta(minutes=2), (1, 0)),  # the next session
+        (session_bar(FIRST_SIGNAL, 4, 25) + timedelta(minutes=2), (5, 0)),  # over the weekend
+    ],
+)
+def test_the_trade_starts_on_the_first_session_bar_after_the_answer(
+    answered: Any, starts: tuple[int, int]
+) -> None:
+    index = pd.date_range(session_bar(FIRST_SIGNAL, 0, 0), periods=96 * 9, freq="15min")
+    frame = pd.DataFrame({"open": 1.0}, index=index)  # with the bars outside the session too
+    signal = SignalToPlay("s", "AAA", index[0], "VETO", answered_at=pd.Timestamp(answered))
+
+    assert _entry_bar(signal, frame) == session_bar(FIRST_SIGNAL, *starts)
+
+
+def test_a_stock_without_that_bar_is_not_played() -> None:
+    index = session_bars_from(FIRST_SIGNAL, 26).delete(3)
+    frame = pd.DataFrame({"open": 1.0}, index=index)
+    asked = session_bars_from(FIRST_SIGNAL, 26)[2] + pd.Timedelta(minutes=2)
+
+    assert _entry_bar(SignalToPlay("s", "AAA", index[0], "x", answered_at=asked), frame) is None
+    late = SignalToPlay("s", "AAA", index[0], "x", answered_at=index[-1] + pd.Timedelta(days=30))
+    assert _entry_bar(late, frame) is None
 
 
 # ------------------------------------------------------------------------------------ periods

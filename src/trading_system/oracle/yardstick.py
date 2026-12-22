@@ -46,6 +46,7 @@ from trading_system.oracle.judge import (
     Counts,
     _looks_taken,
     _new_york_day,
+    _utc_stamp,
     assign_periods,
     collect,
     count,
@@ -167,11 +168,6 @@ class YardstickJudgement:
 
 
 # ----------------------------------------------------------------------------- the sample
-
-
-def _utc_stamp(moment: Any) -> pd.Timestamp:
-    stamp = pd.Timestamp(moment)
-    return stamp.tz_localize("UTC") if stamp.tzinfo is None else stamp.tz_convert("UTC")
 
 
 def _facts_by_signal(audit: AuditRepository, now: datetime) -> dict[str, list[dict[str, Any]]]:

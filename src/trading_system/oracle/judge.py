@@ -7,6 +7,11 @@ two groups are compared with Welch's t. The signal is the unit, the account play
 signals of the observer (symbols outside the watchlist, never traded) judge the model as well as the
 live loop's.
 
+The trade of question A starts on the first session bar AFTER the model's answer (section 5.9, decided
+2026-12-22 before A's first look): it used to start on the bar in which the model was asked, so a fall
+the model had already seen counted as its foresight. Question B keeps the old start, because its first
+look was taken with it.
+
 **The rules are in the code, because the discipline is the point.**
 * Signals count from START only (the model has seen the past), probes (`oracle-probe`) never, and only
   final answers (APPROVE or VETO) that did not fail: an outage is not a veto.
@@ -170,16 +175,18 @@ def collect(
     return {k: v for k, v in sample.items() if "symbol" in v and not _asked_late(v)}
 
 
+def _utc_stamp(moment: Any) -> pd.Timestamp:
+    stamp = pd.Timestamp(moment)
+    return stamp.tz_localize("UTC") if stamp.tzinfo is None else stamp.tz_convert("UTC")
+
+
 def _asked_late(entry: dict[str, Any]) -> bool:
     """True if the signal was last put to the model after it had expired. The live loop's risk refuses
     such a signal before the Oracle (risk/engine.py); the observer had no such look until 2026-11-19
     and its first pass of a session asked about the cross on the last bar of the day before, 18 to 66
     hours late (docs/oracle-provider-task.md, section 5.3). Those answers say nothing about a signal
     that could have been traded, so they are not in the sample, whatever the model answered."""
-    asked = pd.Timestamp(entry["decided_at"])
-    if asked.tzinfo is None:
-        asked = asked.tz_localize("UTC")
-    return bool(asked > entry["closed_bar"] + SIGNAL_VALID_FOR)
+    return bool(_utc_stamp(entry["decided_at"]) > entry["closed_bar"] + SIGNAL_VALID_FOR)
 
 
 def is_answered(entry: dict[str, Any]) -> bool:
@@ -241,7 +248,13 @@ def _shadow_pnl(
     answered = {k: e for k, e in sample.items() if e["final"] and not e["failed"]}
     played = play_out(
         [
-            SignalToPlay(signal_id, entry["symbol"], entry["closed_bar"], entry["verdict"])
+            SignalToPlay(
+                signal_id,
+                entry["symbol"],
+                entry["closed_bar"],
+                entry["verdict"],
+                answered_at=_utc_stamp(entry["decided_at"]),
+            )
             for signal_id, entry in answered.items()
         ],
         bars,
@@ -405,9 +418,7 @@ def judge(
 
 
 def _new_york_day(moment: Any) -> date:
-    stamp = pd.Timestamp(moment)
-    stamp = stamp.tz_localize("UTC") if stamp.tzinfo is None else stamp.tz_convert("UTC")
-    return cast(date, stamp.tz_convert("America/New_York").date())
+    return cast(date, _utc_stamp(moment).tz_convert("America/New_York").date())
 
 
 def _not_approved_trades(
@@ -665,7 +676,8 @@ def format_judgement(j: Judgement) -> str:
     d = j.detail
     if d is not None:
         lines += [
-            f"  shadow trades (entry plan, stop, target and costs of the backtest): "
+            f"  shadow trades (from the first bar after the answer; entry plan, stop, target and "
+            f"costs of the backtest): "
             f"{d.approved} approved, {d.vetoed} vetoed ({d.unresolved} still open, {d.no_bars} "
             "without a bar)",
             f"  approved {_pct(d.approved_mean)} per trade, vetoed {_pct(d.vetoed_mean)}; "
