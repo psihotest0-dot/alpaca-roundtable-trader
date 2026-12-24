@@ -57,6 +57,7 @@ class Report:
     verdicts: Counter[str] = field(default_factory=Counter)  # the model's answers, one per question
     no_answers: int = 0
     held_expired: int = 0
+    rests_cancelled: int = 0  # entries that filled in part (descriptive)
     entries_over_ceiling: int = 0
     entries_without_approval: int = 0
 
@@ -154,6 +155,7 @@ def build(audit: Any, now: datetime) -> Report:
         report.versus_limit.append(float(d["versus_limit_pct"]))
         report.versus_reference.append(float(d["versus_reference_pct"]))
     report.stale_cancelled = len(events("fractional_entry_cancelled"))
+    report.rests_cancelled = len(events("fractional_entry_rest_cancelled"))
     report.unprotected_episodes = len(events("fractional_unprotected"))
     for when, d in events("fractional_stop_placed"):
         report.stops_placed += 1
@@ -204,7 +206,12 @@ def format_report(r: Report) -> str:
         f"  trading days with a pass: {r.trading_days} (need {MIN_TRADING_DAYS}); entries: {r.entries} "
         f"(need {MIN_ENTRIES}); passes: {r.passes}, crashed: {r.crashed_passes}",
         f"  entries filled: {r.fills} of {r.entries}; stale entries cancelled: {r.stale_cancelled}; "
-        f"refused before sending: {sum(r.refused.values())}"
+        + (
+            f"filled in part, the rest cancelled: {r.rests_cancelled}; "
+            if r.rests_cancelled
+            else ""
+        )
+        + f"refused before sending: {sum(r.refused.values())}"
         + (
             f" ({', '.join(f'{n} x {why}' for why, n in r.refused.most_common(3))})"
             if r.refused

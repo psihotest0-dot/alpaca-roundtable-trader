@@ -8,6 +8,8 @@ live loop's:
 * the entry is a DAY limit order; the moment it fills, a DAY stop-sell for the whole quantity is placed
   from the REAL average entry price, and it is placed again whenever it is missing (the next tick,
   also while the market is closed: a DAY order placed after the close is checked at the open);
+* what is still open of a partly filled entry is cancelled first: Alpaca refuses to sell a symbol with an
+  open buy (wash-trade protection), so the shares already bought could get no stop;
 * the take-profit is software: at the target price the stop is cancelled and the position sold at
   market;
 * a position with no standing stop while the market is open is "unprotected": journalled, alarmed, and
@@ -71,6 +73,8 @@ FILL_POLLS = 10
 FILL_POLL_SECONDS = 2.0
 CANCEL_POLLS = 10
 CANCEL_POLL_SECONDS = 1.0
+# An order in one of these will not change any more.
+DONE_STATUSES = ("filled", "canceled", "expired", "rejected")
 
 BASELINE_EVENT = "fractional_baseline"
 CYCLE_EVENT = "fractional_cycle"
@@ -526,10 +530,13 @@ class FractionalCycle:
         """Waits a little for the fill, so that the stop goes on at once, and journals the fill.
         Returns the order's status when the wait ended."""
         fresh = order
+        first_seen: Optional[datetime] = None  # when a part of it was first seen filled
         for _ in range(FILL_POLLS):
             self._sleep(FILL_POLL_SECONDS)
             fresh = self.broker.get_order_by_id(str(order.id))
-            if _text(fresh.status) in ("filled", "canceled", "expired", "rejected"):
+            if first_seen is None and Decimal(str(getattr(fresh, "filled_qty", None) or "0")) > 0:
+                first_seen = self._clock()
+            if _text(fresh.status) in DONE_STATUSES:
                 break
         filled = _decimal(getattr(fresh, "filled_qty", None) or "0", "filled quantity")
         if filled > 0:
@@ -549,7 +556,8 @@ class FractionalCycle:
                 },
                 now,
             )
-            filled_at = getattr(fresh, "filled_at", None)
+            # Alpaca gives the time only once all of it has filled
+            filled_at = getattr(fresh, "filled_at", None) or first_seen
             if filled_at is not None:
                 moment = filled_at if filled_at.tzinfo else filled_at.replace(tzinfo=timezone.utc)
                 # Not `now`: that is the start of the pass, a minute or more before the order went out
@@ -622,6 +630,15 @@ class FractionalCycle:
         market_open = bool(self.broker.get_clock().is_open)
         positions = list(self.broker.get_positions())
         orders = list(self.broker.get_open_orders())
+        rests = [
+            o
+            for o in orders
+            if _text(o.side) == "buy" and o.symbol in {p.symbol for p in positions}
+        ]
+        still_buying = {o.symbol for o in rests if not self._cancel_entry_rest(o, now)}
+        if rests:  # more may have filled before the cancellation
+            positions = list(self.broker.get_positions())
+            orders = list(self.broker.get_open_orders())
         cover = stop_cover(orders)
         stop_pct = Decimal(str(self.settings.stop_loss_pct))
         target_pct = Decimal(str(self.settings.take_profit_pct))
@@ -635,7 +652,8 @@ class FractionalCycle:
                 continue
             average = _decimal(position.avg_entry_price, f"the entry price of {symbol}")
             price = _decimal(position.current_price, f"the price of {symbol}")
-            if market_open and price >= target_price_for(average, target_pct):
+            sellable = symbol not in still_buying
+            if market_open and sellable and price >= target_price_for(average, target_pct):
                 self._market_sell(
                     symbol,
                     quantity,
@@ -648,22 +666,59 @@ class FractionalCycle:
             if missing <= QUANTITY_TOLERANCE:
                 self._unprotected_since.pop(symbol, None)
                 continue
-            self._protect(symbol, quantity, average, price, missing, stop_pct, market_open, now)
+            self._note_unprotected(symbol, quantity, missing, market_open, now)
+            if sellable:
+                self._protect(symbol, quantity, average, price, missing, stop_pct, market_open, now)
         for symbol in list(self._unprotected_since):
             if symbol not in held:
                 del self._unprotected_since[symbol]
 
-    def _protect(
-        self,
-        symbol: str,
-        quantity: Decimal,
-        average: Decimal,
-        price: Decimal,
-        missing: Decimal,
-        stop_pct: Decimal,
-        market_open: bool,
-        now: datetime,
+    def _cancel_entry_rest(self, order: Any, now: datetime) -> bool:
+        """Cancels what is still open of a purchase that has filled in part, and waits for it. False:
+        it still stands, so Alpaca would refuse to sell the symbol; the next tick tries again."""
+        order_id = str(order.id)
+        fresh = order
+        try:
+            try:
+                self.broker.cancel_order_by_id(order_id)
+            except Exception as e:  # filled or being cancelled already: its status will tell
+                logger.warning(f"Could not cancel the rest of the entry {order.symbol}: {e}")
+            for _ in range(CANCEL_POLLS):
+                fresh = self.broker.get_order_by_id(order_id)
+                if _text(fresh.status) in DONE_STATUSES:
+                    break
+                self._sleep(CANCEL_POLL_SECONDS)
+        except Exception as e:  # the other positions still have to be looked after
+            logger.warning(f"Could not read the entry {order.symbol} after its cancellation: {e}")
+        if _text(fresh.status) not in DONE_STATUSES:
+            self._journal(
+                "fractional_entry_rest_waiting",
+                {"symbol": order.symbol, "order_id": order_id, "status": _text(fresh.status)},
+                now,
+            )
+            logger.warning(
+                f"The rest of the entry {order.symbol} still stands; no stop goes on yet."
+            )
+            return False
+        if _text(fresh.status) != "filled":
+            self._journal(
+                "fractional_entry_rest_cancelled",
+                {
+                    "symbol": order.symbol,
+                    "order_id": order_id,
+                    "quantity": str(fresh.qty),
+                    "filled_qty": str(fresh.filled_qty),
+                    "filled_avg_price": str(fresh.filled_avg_price),
+                },
+                now,
+            )
+            logger.info(f"Entry {order.symbol}: {fresh.filled_qty} of {fresh.qty}, rest cancelled.")
+        return True
+
+    def _note_unprotected(
+        self, symbol: str, quantity: Decimal, missing: Decimal, market_open: bool, now: datetime
     ) -> None:
+        """Counts the time without a stop while the market is open; after five minutes the entries stop."""
         since = self._unprotected_since.get(symbol)
         if market_open and since is None:
             since = now
@@ -681,6 +736,19 @@ class FractionalCycle:
             and not self.halted()
         ):
             self.halt(f"{symbol} has had no stop for more than 5 minutes with the market open", now)
+
+    def _protect(
+        self,
+        symbol: str,
+        quantity: Decimal,
+        average: Decimal,
+        price: Decimal,
+        missing: Decimal,
+        stop_pct: Decimal,
+        market_open: bool,
+        now: datetime,
+    ) -> None:
+        since = self._unprotected_since.get(symbol)
         if now < self._retry_after.get(symbol, EPOCH):
             return
         try:

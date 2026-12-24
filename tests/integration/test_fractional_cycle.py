@@ -20,6 +20,7 @@ from tests.fixtures.fakes import FakeStockClient
 from trading_system.data.alpaca_data import AlpacaData
 from trading_system.fractional.cycle import FractionalCycle
 from trading_system.fractional.plan import stop_price_for
+from trading_system.fractional.report import build, format_report
 from trading_system.runtime.schedule import expected_bar_start
 from trading_system.storage.repositories import AuditRepository
 from trading_system.strategy.config import RUNTIME_STRATEGY
@@ -29,12 +30,17 @@ REFUSED = APIError(
     '{"code":42210000,"message":"refused"}',
     http_error=SimpleNamespace(response=SimpleNamespace(status_code=422)),
 )
-OPEN_STATUSES = {"accepted", "new", "pending_new"}
+WASH_TRADE = APIError(
+    '{"code":40310000,"message":"potential wash trade detected. use complex orders"}',
+    http_error=SimpleNamespace(response=SimpleNamespace(status_code=403)),
+)
+OPEN_STATUSES = {"accepted", "new", "pending_new", "partially_filled", "pending_cancel"}
 
 
 class SecondAccount:
     """A fake of the second paper account that keeps its orders and positions, and refuses a second
-    sell on a quantity that is already held for the first (as Alpaca does)."""
+    sell on a quantity that is already held for the first, and any sell of a symbol whose limit buy is
+    still open (as Alpaca does)."""
 
     def __init__(self, equity: str = "1000000") -> None:
         self.equity = equity
@@ -42,6 +48,9 @@ class SecondAccount:
         self.fill_entries = False
         self.filled_at = NOW
         self.reject_entries = False  # Alpaca takes the buy and rejects it at once
+        self.fill_part: str | None = None  # only this many shares of an entry fill at first
+        self.fill_on_cancel: str | None = None  # so many more fill before the cancellation
+        self.cancel_goes_through = True
         self.stop_error: Exception | None = None
         self.not_fractionable: set[str] = set()
         self.positions: dict[str, Position] = {}
@@ -87,7 +96,13 @@ class SecondAccount:
     def cancel_order_by_id(self, order_id: str) -> None:
         self.cancelled.append(order_id)
         order = self.orders[uuid.UUID(order_id)]
-        self.orders[order.id] = order.model_copy(update={"status": OrderStatus.CANCELED})
+        if self.fill_on_cancel is not None:
+            self.fill_more(order, self.fill_on_cancel)
+            order = self.orders[order.id]
+            if _status(order) == "filled":
+                raise REFUSED  # there is nothing left to cancel
+        status = OrderStatus.CANCELED if self.cancel_goes_through else OrderStatus.PENDING_CANCEL
+        self.orders[order.id] = order.model_copy(update={"status": status})
 
     def submit_order(self, request: Any) -> Order:
         self.requests.append(request)
@@ -96,9 +111,11 @@ class SecondAccount:
         if kind == "StopOrderRequest":
             if self.stop_error is not None:
                 raise self.stop_error
+            self._check_no_open_buy(request.symbol)
             self._check_available(request.symbol, Decimal(str(request.qty)))
             return self._store(request, "stop", "new")
         if kind == "MarketOrderRequest" and side == "sell":
+            self._check_no_open_buy(request.symbol)
             self._check_available(request.symbol, Decimal(str(request.qty)))
             order = self._store(request, "market", "filled", filled=True)
             self.positions.pop(request.symbol, None)
@@ -116,6 +133,8 @@ class SecondAccount:
         )
         if self.fill_entries:
             self.add_position(request.symbol, request.qty, request.limit_price)
+        if self.fill_part is not None:
+            self.fill_more(order, self.fill_part)
         return order
 
     # -- helpers for the tests
@@ -140,6 +159,20 @@ class SecondAccount:
             change_today="0",
             qty_available=str(qty),
         )
+
+    def fill_more(self, order: Order, qty: str) -> None:
+        """So many more shares of an open entry fill, at its limit."""
+        filled = Decimal(str(order.filled_qty)) + Decimal(qty)
+        whole = filled >= Decimal(str(order.qty))
+        self.orders[order.id] = order.model_copy(
+            update={
+                "status": OrderStatus.FILLED if whole else OrderStatus.PARTIALLY_FILLED,
+                "filled_qty": str(filled),
+                "filled_avg_price": str(order.limit_price),
+                "filled_at": self.filled_at if whole else None,
+            }
+        )
+        self.add_position(order.symbol, filled, order.limit_price)
 
     def set_price(self, symbol: str, price: Any) -> None:
         old = self.positions[symbol]
@@ -175,6 +208,10 @@ class SecondAccount:
         return [
             o for o in self.get_open_orders() if o.symbol == symbol and str(o.type.value) == "stop"
         ]
+
+    def _check_no_open_buy(self, symbol: str) -> None:
+        if any(o.symbol == symbol and str(o.side.value) == "buy" for o in self.get_open_orders()):
+            raise WASH_TRADE
 
     def _check_available(self, symbol: str, qty: Decimal) -> None:
         position = self.positions.get(symbol)
@@ -777,3 +814,155 @@ def test_the_fractional_package_does_not_reach_into_the_live_path() -> None:
         text = path.read_text(encoding="utf-8")
         for name in forbidden:
             assert name not in text, f"{path.name} mentions {name}"
+
+
+# ------------------------------------------------------------------------- an entry that fills in part
+
+
+def _partly_filled(setup: Setup, symbol: str = "MSFT", filled: str = "0.04") -> Order:
+    """An entry of 0.1 shares at 50 dollars, of which only a part has filled."""
+    order = setup.broker.add_entry(symbol, timedelta(minutes=1))
+    setup.broker.fill_more(order, filled)
+    return order
+
+
+def test_the_rest_of_a_partly_filled_entry_is_cancelled_and_what_was_bought_gets_its_stop(
+    make_cycle: Any, session_factory: Any
+) -> None:
+    setup = make_cycle()
+    setup.broker.fill_part = "0.01"
+
+    report = _entries(setup)
+
+    assert report.submitted == 1 and report.errors == 0
+    (entry,) = [o for o in setup.broker.orders.values() if str(o.side.value) == "buy"]
+    assert _status(entry) == "canceled" and setup.broker.cancelled == [str(entry.id)]
+    (stop,) = setup.broker.stops("MSFT")
+    assert Decimal(str(stop.qty)) == Decimal("0.01")
+    assert _events(session_factory, "fractional_stop_refused") == []
+    (rest,) = _events(session_factory, "fractional_entry_rest_cancelled")
+    assert rest["symbol"] == "MSFT" and rest["filled_qty"] == "0.01"
+    assert Decimal(rest["quantity"]) == Decimal(str(entry.qty))
+    (placed,) = _events(session_factory, "fractional_stop_placed")
+    assert placed["gap_seconds"] == 0.0  # counted from the moment the part was seen, not left empty
+    assert _events(session_factory, "fractional_unprotected") == []
+
+
+def test_shares_that_fill_during_the_cancellation_are_under_the_stop_too(
+    make_cycle: Any, session_factory: Any
+) -> None:
+    setup = make_cycle()
+    _partly_filled(setup)
+    setup.broker.fill_on_cancel = "0.03"
+
+    setup.cycle.run_housekeeping(NOW)
+
+    (stop,) = setup.broker.stops("MSFT")
+    assert Decimal(str(stop.qty)) == Decimal("0.07")
+    (rest,) = _events(session_factory, "fractional_entry_rest_cancelled")
+    assert rest["filled_qty"] == "0.07"
+
+
+def test_an_entry_that_fills_whole_before_its_cancellation_is_not_counted_as_cancelled(
+    make_cycle: Any, session_factory: Any
+) -> None:
+    setup = make_cycle()
+    _partly_filled(setup)
+    setup.broker.fill_on_cancel = "0.06"
+
+    setup.cycle.run_housekeeping(NOW)
+
+    (stop,) = setup.broker.stops("MSFT")
+    assert Decimal(str(stop.qty)) == Decimal("0.1")
+    assert _events(session_factory, "fractional_entry_rest_cancelled") == []
+
+
+def test_nothing_is_sent_while_the_rest_still_stands_and_the_time_without_a_stop_runs(
+    make_cycle: Any, session_factory: Any
+) -> None:
+    setup = make_cycle(watchlist="MSFT,AAPL")
+    order = _partly_filled(setup)
+    setup.broker.add_position("AAPL", "0.1", "100")
+    setup.broker.cancel_goes_through = False
+
+    setup.cycle.run_housekeeping(NOW)
+
+    assert setup.broker.stops("MSFT") == [] and len(setup.broker.stops("AAPL")) == 1
+    assert _events(session_factory, "fractional_stop_refused") == []  # it would wait five minutes
+    (waiting,) = _events(session_factory, "fractional_entry_rest_waiting")
+    assert waiting["symbol"] == "MSFT"
+    assert {e["symbol"] for e in _events(session_factory, "fractional_unprotected")} == {
+        "MSFT",
+        "AAPL",
+    }
+    setup.cycle.run_housekeeping(NOW + timedelta(minutes=6))
+    assert setup.halt.exists()  # over five minutes: no more entries
+
+    setup.broker.orders[order.id] = setup.broker.orders[order.id].model_copy(
+        update={"status": OrderStatus.CANCELED}
+    )
+    setup.cycle.run_housekeeping(NOW + timedelta(minutes=7))
+    (stop,) = setup.broker.stops("MSFT")
+    assert Decimal(str(stop.qty)) == Decimal("0.04")
+
+
+@pytest.mark.parametrize(
+    ("price", "event"), [("53", "fractional_target_sold"), ("47", "fractional_stop_sold")]
+)
+def test_a_partly_filled_entry_is_sold_only_after_its_rest_is_gone(
+    make_cycle: Any, session_factory: Any, price: str, event: str
+) -> None:
+    setup = make_cycle()
+    order = _partly_filled(setup)
+    setup.broker.set_price("MSFT", price)
+    setup.broker.cancel_goes_through = False
+
+    setup.cycle.run_housekeeping(NOW)
+
+    assert setup.broker.requests == []  # Alpaca would refuse the sale
+    setup.broker.cancel_goes_through = True
+    setup.cycle.run_housekeeping(NOW + timedelta(minutes=1))
+    (sale,) = _events(session_factory, event)
+    assert sale["symbol"] == "MSFT" and Decimal(sale["quantity"]) == Decimal("0.04")
+    assert _status(setup.broker.orders[order.id]) == "canceled"
+    assert _events(session_factory, "fractional_sale_refused") == []
+    assert setup.broker.positions == {}
+
+
+def test_an_entry_that_cannot_be_read_does_not_leave_the_other_positions_without_a_stop(
+    make_cycle: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    setup = make_cycle(watchlist="MSFT,AAPL")
+    _partly_filled(setup)
+    setup.broker.add_position("AAPL", "0.1", "100")
+
+    def no_network(_order_id: str) -> Any:
+        raise ConnectionError("no network")
+
+    monkeypatch.setattr(setup.broker, "get_order_by_id", no_network)
+    setup.cycle.run_housekeeping(NOW)
+
+    assert len(setup.broker.stops("AAPL")) == 1 and setup.broker.stops("MSFT") == []
+
+
+def test_an_entry_of_a_symbol_that_is_not_held_yet_is_left_to_fill(make_cycle: Any) -> None:
+    setup = make_cycle(watchlist="MSFT,AAPL")
+    setup.broker.add_entry("MSFT", timedelta(minutes=1))
+    setup.broker.add_position("AAPL", "0.1", "100")
+
+    setup.cycle.run_housekeeping(NOW)
+
+    assert setup.broker.cancelled == [] and len(setup.broker.stops("AAPL")) == 1
+
+
+def test_the_report_counts_the_entries_that_filled_in_part(
+    make_cycle: Any, session_factory: Any
+) -> None:
+    setup = make_cycle()
+    assert "in part" not in format_report(build(AuditRepository(session_factory), NOW))
+    _partly_filled(setup)
+    setup.cycle.run_housekeeping(NOW)
+
+    text = format_report(build(AuditRepository(session_factory), NOW))
+
+    assert "filled in part, the rest cancelled: 1;" in text
