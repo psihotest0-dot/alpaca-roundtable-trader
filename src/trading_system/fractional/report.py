@@ -22,6 +22,7 @@ MIN_ENTRIES = 15
 MAX_GAP_SECONDS = 120.0  # fill to first stop
 OPENING_GRACE = timedelta(minutes=5)  # after 09:30 New York the first look may take this long
 GROSS_CEILING = 0.20
+SECOND_RUN_GROSS_CEILING = 0.40  # ten places of 4 % (section 7); of an entry, when it is sent
 SAME_MOMENT = timedelta(milliseconds=5)
 
 
@@ -76,8 +77,8 @@ class Report:
             # Section 7: the ceiling is one of entries, a rise in price after them does not break it
             if self.entries_over_ceiling:
                 out.append(
-                    f"{self.entries_over_ceiling} entr(ies) that took the gross exposure over 20 % "
-                    "of the capital"
+                    f"{self.entries_over_ceiling} entr(ies) that took the gross exposure over "
+                    f"{SECOND_RUN_GROSS_CEILING:.0%} of the capital"
                 )
             if self.entries_without_approval:
                 out.append(
@@ -141,7 +142,9 @@ def build(audit: Any, now: datetime) -> Report:
         for when, d in entries:
             said = [v for asked, v in last_word.get(str(d.get("signal_id")), []) if asked <= when]
             report.entries_without_approval += not said or said[-1] != "APPROVE" or "VETO" in said
-            report.entries_over_ceiling += float(d["gross_after_pct"]) > GROSS_CEILING + 1e-9
+            report.entries_over_ceiling += (
+                float(d["gross_after_pct"]) > SECOND_RUN_GROSS_CEILING + 1e-9
+            )
     for _, d in events("fractional_refused"):
         report.refused[str(d.get("reason", ""))[:60]] += 1
     pass_starts: dict[str, list[datetime]] = {}

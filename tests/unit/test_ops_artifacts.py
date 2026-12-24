@@ -18,6 +18,8 @@ import pytest
 from prometheus_client import REGISTRY
 from ruamel.yaml import YAML
 
+from trading_system.config import Settings
+from trading_system.fractional.report import SECOND_RUN_GROSS_CEILING
 from trading_system.observability import metrics  # noqa: F401 - importing it registers the metrics
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -264,6 +266,16 @@ def test_who_reaches_the_oracle_and_only_paper3_and_fractional_obey_it() -> None
     # it on for any service is a decision to be recorded in docs/paper-third-account.md, section 7.
     for name in holders:
         assert "ORACLE_SIGNAL_ID_SUFFIX" not in services[name]["environment"], name
+
+
+def test_the_second_fractional_run_has_ten_places_and_the_ceiling_its_report_judges_by() -> None:
+    """Ten places of 4 % need a ceiling of 40 %; with the old 20 % the sixth would never be bought. The
+    report's ceiling is written in the code, so that a change here alone cannot move the criterion."""
+    env = _compose()["fractional"]["environment"]
+    places, ceiling = int(env["MAX_OPEN_POSITIONS"]), float(env["MAX_GROSS_EXPOSURE_PCT"])
+    size = Settings.model_fields["position_size_pct"].default
+    assert places == 10
+    assert ceiling == SECOND_RUN_GROSS_CEILING == pytest.approx(places * size)
 
 
 def test_the_two_active_loops_keep_databases_of_their_own_and_all_three_are_archived() -> None:

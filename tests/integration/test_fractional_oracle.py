@@ -370,10 +370,10 @@ def _second_run(audit: AuditRepository) -> datetime:
         when=day,
     )
     for n in range(20):
-        # Over 20 % by market value: five full places that have risen
+        # Over 40 % by market value: ten full places that have risen
         audit.record(
             "fractional_cycle",
-            {"skipped": None, "gross_pct": "0.2018"},
+            {"skipped": None, "gross_pct": "0.4018"},
             when=day + timedelta(days=n),
         )
     for n in range(15):
@@ -391,7 +391,7 @@ def _question(audit: AuditRepository, signal: str, verdict: str, when: datetime)
     )
 
 
-def _entry(audit: AuditRepository, signal: str, when: datetime, gross: str = "0.20") -> None:
+def _entry(audit: AuditRepository, signal: str, when: datetime, gross: str = "0.40") -> None:
     audit.record(
         "fractional_entry",
         {"symbol": "KO", "signal_id": signal, "gross_after_pct": gross},
@@ -411,7 +411,7 @@ def test_a_rise_in_price_over_the_ceiling_does_not_fail_the_second_run(
 
     assert report.enough and report.failures() == []
     assert "the Oracle decides" in text and "15 x APPROVE, 1 x VETO" in text
-    assert "20.18%" in text and "criteria of operational readiness are met" in text
+    assert "40.18%" in text and "criteria of operational readiness are met" in text
 
 
 @pytest.mark.parametrize(
@@ -420,7 +420,7 @@ def test_a_rise_in_price_over_the_ceiling_does_not_fail_the_second_run(
         ([], "0.04", "without the Oracle's APPROVE"),
         (["HOLD"], "0.04", "without the Oracle's APPROVE"),
         (["VETO", "APPROVE"], "0.04", "without the Oracle's APPROVE"),
-        (["APPROVE"], "0.201", "over 20 %"),
+        (["APPROVE"], "0.401", "over 40%"),
     ],
 )
 def test_an_entry_against_the_rules_fails_the_second_run(

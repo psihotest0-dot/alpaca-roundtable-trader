@@ -240,6 +240,10 @@ services:
       ALPACA_SECRET_KEY: ${ALPACA_PAPER2_SECRET_KEY:?Put ALPACA_PAPER2_SECRET_KEY in .env}
       FRACTIONAL_FORBIDDEN_KEY_ID: ${ALPACA_API_KEY:?Put ALPACA_API_KEY in .env}
       IS_PAPER: "true"
+      # Ten places instead of five, and the ceiling that goes with them, 10 x 4 % (owner, 2026-12-24, before
+      # the run's first question; section 7 of the document). A test holds the ceiling to the report's.
+      MAX_OPEN_POSITIONS: "10"
+      MAX_GROSS_EXPOSURE_PCT: "0.40"
       DATABASE_URL: sqlite:///./var/fractional2.db
       HEARTBEAT_PATH: ./var/fractional_heartbeat.json
     volumes:
