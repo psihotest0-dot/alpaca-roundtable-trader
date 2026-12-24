@@ -6,6 +6,7 @@ says nothing about profit, which the trial does not test.
 from collections import Counter
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
+from decimal import Decimal
 from statistics import mean, median
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -58,6 +59,9 @@ class Report:
     no_answers: int = 0
     held_expired: int = 0
     rests_cancelled: int = 0  # entries that filled in part (descriptive)
+    stops_raised: int = 0  # the trailing stop
+    raises_refused: int = 0
+    stops_lowered: int = 0  # criterion 6: under the stop before it, for the same position
     entries_over_ceiling: int = 0
     entries_without_approval: int = 0
 
@@ -89,6 +93,8 @@ class Report:
             out.append(
                 f"{self.gross_over_ceiling} pass(es) with gross exposure over 20 % of the capital"
             )
+        if self.stops_lowered:
+            out.append(f"{self.stops_lowered} stop(s) placed lower than the one before")
         if self.alerts.get("Fractional entries stopped"):
             out.append("the entries were halted for a position without a stop")
         if self.alerts.get("Fractional order above the hard ceiling"):
@@ -102,6 +108,29 @@ def _opening_grace(start: datetime) -> bool:
     local = start.astimezone(NEW_YORK)
     opened = local.replace(hour=9, minute=30, second=0, microsecond=0)
     return opened <= local <= opened + OPENING_GRACE
+
+
+def _through(refusal: dict[str, Any]) -> bool:
+    return PRICE_THROUGH_STOP in str(refusal.get("message", ""))
+
+
+def _lowered(entries: list[Any], stops: list[Any]) -> int:
+    """How many stops were placed under the one before them for the same position. Compared as shares of
+    the entry price, which a split changes together with the stop; a cent of rounding is allowed."""
+    count = 0
+    for symbol in {str(d["symbol"]) for _, d in stops}:
+        entered = [when for when, d in entries if d.get("symbol") == symbol]
+        highest: dict[int, Decimal] = {}  # by how many entries of the symbol came before
+        for when, d in sorted(stops, key=lambda row: row[0]):
+            if d["symbol"] != symbol or not d.get("average_entry"):
+                continue  # journalled before 2026-12-24
+            average = Decimal(d["average_entry"])
+            ratio = Decimal(d["stop_price"]) / average
+            position = sum(moment <= when for moment in entered)
+            best = highest.get(position, ratio)
+            count += ratio < best - Decimal("0.01") / average
+            highest[position] = max(best, ratio)
+    return count
 
 
 def build(audit: Any, now: datetime) -> Report:
@@ -173,11 +202,14 @@ def build(audit: Any, now: datetime) -> Report:
         report.gaps.append(float(gap))
         if float(gap) > MAX_GAP_SECONDS and not _opening_grace(started):
             report.late_gaps.append(float(gap))
+    raises = events("fractional_stop_raised")
+    report.stops_raised = len(raises)
+    report.stops_lowered = _lowered(entries, events("fractional_stop_placed") + raises)
     refusals = events("fractional_stop_refused")
     report.stops_refused = len(refusals)
-    report.expected_refusals = sum(
-        PRICE_THROUGH_STOP in str(d.get("message", "")) for _, d in refusals
-    )
+    report.expected_refusals = sum(_through(d) for _, d in refusals)
+    not_raised = events("fractional_stop_raise_refused")
+    report.raises_refused = len(not_raised)
     report.target_sales = len(events("fractional_target_sold"))
     report.stop_sales = len(events("fractional_stop_sold"))
     report.sale_problems = len(events("fractional_sale_refused"))
@@ -186,7 +218,14 @@ def build(audit: Any, now: datetime) -> Report:
     # Every refusal of a stop or an entry is Alpaca's word and is written down. One kind is expected
     # (criterion 2): the price is already through the stop. With the market open the loop sells instead;
     # with it closed it can only try again, and until 2026-12-24 those tries were counted here.
-    report.unexplained_refusals = report.stops_refused - report.expected_refusals + entries_rejected
+    # A raise refused for the same reason leaves the standing stop to do its work; one that met no network
+    # or a fault at Alpaca was not refused, and the old stop stood meanwhile.
+    report.unexplained_refusals = (
+        report.stops_refused
+        - report.expected_refusals
+        + sum(not _through(d) and not d.get("no_answer") for _, d in not_raised)
+        + entries_rejected
+    )
     return report
 
 
@@ -248,6 +287,10 @@ def format_report(r: Report) -> str:
         lines.append(
             f"  the Oracle's answers: {said}; questions without an answer: {r.no_answers}; "
             f"signals that expired while they waited: {r.held_expired}"
+        )
+        lines.append(
+            f"  trailing stop: raised {r.stops_raised} time(s); raises that did not go through (the old stop stood): "
+            f"{r.raises_refused}"
         )
         lines.append(
             f"  highest gross exposure at the end of a pass: {r.highest_gross:.2%} (descriptive: a rise "

@@ -123,6 +123,9 @@ class Settings(BaseSettings):
     # Which symbols the trial trades (docs/fractional-paper-trial.md, section 5): "observation" is the
     # watchlist plus the observed stocks (without SPY); "watchlist" is the 22 of the live loop only.
     fractional_symbols: Literal["observation", "watchlist"] = "observation"
+    # How a position of the trial ends (section 7): "target" is the stop and a sale by the software at
+    # TAKE_PROFIT_PCT (the first run); "trailing" is a stop STOP_LOSS_PCT under the highest price, no target.
+    fractional_exit: Literal["target", "trailing"] = "target"
     # The key id of the LIVE LOOP's account. The fractional loop refuses to start on that key (or when
     # this is empty): a mistake in the compose file must not let the trial place orders in the account
     # whose protection check would halt the live loop. Compose fills it from ALPACA_API_KEY.

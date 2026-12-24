@@ -212,7 +212,7 @@ services:
   # The fractional paper trial (docs/fractional-paper-trial.md): the live strategy's signals as REAL paper
   # orders in the SECOND paper account (keys ALPACA_PAPER2_*), in fractions of a share, with a virtual
   # capital of 500 dollars. Alpaca takes no bracket and no GTC stop for fractional orders, so a DAY stop is
-  # placed after each fill and again whenever it is missing, and the take-profit is done by the software.
+  # placed after each fill and again whenever it is missing, and the exit is the software's (FRACTIONAL_EXIT).
   # It refuses to run on the live loop's key (FRACTIONAL_FORBIDDEN_KEY_ID is the live loop's key id and is
   # only compared, never used) and shares no state with the live loop: its journal is `fractional_*` rows of
   # audit_events, its halt is the file var/fractional_halt (`fractional-resume` lifts it). No port.
@@ -244,6 +244,9 @@ services:
       # the run's first question; section 7 of the document). A test holds the ceiling to the report's.
       MAX_OPEN_POSITIONS: "10"
       MAX_GROSS_EXPOSURE_PCT: "0.40"
+      # A stop 4 % under the highest price since the entry, and no target (owner, 2026-12-24, before the run's
+      # first purchase; section 7). "target" brings back the sale at +5 %.
+      FRACTIONAL_EXIT: trailing
       DATABASE_URL: sqlite:///./var/fractional2.db
       HEARTBEAT_PATH: ./var/fractional_heartbeat.json
     volumes:

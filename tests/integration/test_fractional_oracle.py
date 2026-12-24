@@ -3,16 +3,20 @@ by the live loop's own rules, and the protection of the positions does not depen
 
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
-from types import SimpleNamespace
 from typing import Any
 
 import pytest
-from alpaca.common.exceptions import APIError
 
 from tests.fixtures.fakes import FakeStockClient
 from tests.fixtures.news import news_item
 from tests.fixtures.oracles import ScriptedOracle
-from tests.integration.test_fractional_cycle import NOW, SecondAccount, _entries, _events
+from tests.integration.test_fractional_cycle import (
+    NOW,
+    THROUGH,
+    SecondAccount,
+    _entries,
+    _events,
+)
 from tests.integration.test_fractional_cycle import make_cycle as make_cycle  # a fixture
 from trading_system.domain.enums import OracleVerdict
 from trading_system.domain.models import OracleDecision
@@ -30,11 +34,6 @@ from trading_system.storage.repositories import (
 from trading_system.strategy.config import RUNTIME_STRATEGY
 
 APPROVE, VETO, HOLD = OracleVerdict.APPROVE, OracleVerdict.VETO, OracleVerdict.HOLD
-THROUGH = APIError(
-    '{"code":42210000,"market_price":"87.185","message":"stop price must be less than current '
-    'price","stop_price":"88.79"}',
-    http_error=SimpleNamespace(response=SimpleNamespace(status_code=422)),
-)
 
 
 class NoAnswer:

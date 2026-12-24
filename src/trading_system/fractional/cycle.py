@@ -10,8 +10,10 @@ live loop's:
   also while the market is closed: a DAY order placed after the close is checked at the open);
 * what is still open of a partly filled entry is cancelled first: Alpaca refuses to sell a symbol with an
   open buy (wash-trade protection), so the shares already bought could get no stop;
-* the take-profit is software: at the target price the stop is cancelled and the position sold at
-  market;
+* the exit is one of two (FRACTIONAL_EXIT). "target": the take-profit is software, at the target price the
+  stop is cancelled and the position sold at market. "trailing": there is no target, and the price of the
+  standing stop is raised after the highest price since the entry (Alpaca has no trailing stop for a
+  fraction, but it does replace the price of a stop that stands);
 * a position with no standing stop while the market is open is "unprotected": journalled, alarmed, and
   after five minutes the entries stop (a marker file) until `fractional-resume`.
 
@@ -75,6 +77,11 @@ CANCEL_POLLS = 10
 CANCEL_POLL_SECONDS = 1.0
 # An order in one of these will not change any more.
 DONE_STATUSES = ("filled", "canceled", "expired", "rejected")
+# The trailing stop (section 7): the stop is moved only when it rises by at least this much, and a price
+# counts for the peak only when two looks in a row, this far apart, have seen it (one bad print must not
+# put the stop above the market).
+MIN_STOP_RAISE = Decimal("0.005")
+LOOK_GAP = timedelta(seconds=30)
 
 BASELINE_EVENT = "fractional_baseline"
 CYCLE_EVENT = "fractional_cycle"
@@ -97,6 +104,12 @@ def _when(order: Any) -> Optional[datetime]:
     if moment is None:
         return None
     return moment if moment.tzinfo else moment.replace(tzinfo=timezone.utc)
+
+
+def _may_pass(error: Exception) -> bool:
+    """No network, too many requests or a fault at Alpaca, as opposed to a refusal of the order."""
+    status = getattr(error, "status_code", None)
+    return not isinstance(error, APIError) or status is None or status == 429 or status >= 500
 
 
 class FractionalCycle:
@@ -127,6 +140,12 @@ class FractionalCycle:
         self._unprotected_since: dict[str, datetime] = {}
         self._retry_after: dict[str, datetime] = {}
         self._alerted: set[str] = set()
+        self.trailing: bool = settings.fractional_exit == "trailing"
+        # Both as ratios to the average entry price: after a split Alpaca changes that price, and a peak
+        # kept in old dollars would put the stop above the market.
+        self._peaks: dict[str, Decimal] = {}
+        self._looks: dict[str, tuple[datetime, Decimal]] = {}
+        self._raise_after: dict[str, datetime] = {}
         # Who is asked before an entry (runtime/question.py); None: nobody, the first run.
         self.question = question
         self._held: dict[str, HeldSignal] = {}  # by signal_id; looked at again on every tick
@@ -419,6 +438,8 @@ class FractionalCycle:
             client_order_id=client_order_id,
         )
         order = self.broker.submit_order(request)
+        self._peaks.pop(symbol, None)  # those of an earlier position in the same stock
+        self._looks.pop(symbol, None)
         self._journal(
             "fractional_entry",
             {
@@ -626,7 +647,8 @@ class FractionalCycle:
             )
 
     def _manage_positions(self, now: datetime) -> None:
-        """Every position: sold if it is at its target, otherwise given the stop it lacks."""
+        """Every position: sold if it is at its target, otherwise given the stop it lacks, or with a
+        trailing stop the higher one it has earned."""
         market_open = bool(self.broker.get_clock().is_open)
         positions = list(self.broker.get_positions())
         orders = list(self.broker.get_open_orders())
@@ -652,8 +674,16 @@ class FractionalCycle:
                 continue
             average = _decimal(position.avg_entry_price, f"the entry price of {symbol}")
             price = _decimal(position.current_price, f"the price of {symbol}")
+            peak = (
+                self._peak(symbol, average, price, market_open, now) if self.trailing else average
+            )
             sellable = symbol not in still_buying
-            if market_open and sellable and price >= target_price_for(average, target_pct):
+            if (
+                not self.trailing
+                and market_open
+                and sellable
+                and price >= target_price_for(average, target_pct)
+            ):
                 self._market_sell(
                     symbol,
                     quantity,
@@ -665,13 +695,116 @@ class FractionalCycle:
             missing = quantity - cover.get(symbol, Decimal(0))
             if missing <= QUANTITY_TOLERANCE:
                 self._unprotected_since.pop(symbol, None)
+                if self.trailing and market_open:
+                    stops = live_stops_of(orders, symbol)
+                    self._raise_stops(symbol, average, peak, price, stops, stop_pct, now)
                 continue
             self._note_unprotected(symbol, quantity, missing, market_open, now)
             if sellable:
-                self._protect(symbol, quantity, average, price, missing, stop_pct, market_open, now)
-        for symbol in list(self._unprotected_since):
-            if symbol not in held:
-                del self._unprotected_since[symbol]
+                self._protect(
+                    symbol, quantity, average, peak, price, missing, stop_pct, market_open, now
+                )
+        kept: tuple[dict[str, Any], ...] = (self._unprotected_since, self._peaks, self._looks)
+        for by_symbol in kept:
+            for symbol in set(by_symbol) - held:
+                del by_symbol[symbol]
+
+    def _peak(
+        self, symbol: str, average: Decimal, price: Decimal, market_open: bool, now: datetime
+    ) -> Decimal:
+        """The highest price of the position since its entry, starting from the entry price. It moves only
+        with the market open and only to a price that two looks in a row have seen; it never falls."""
+        ratio = self._peaks.get(symbol)
+        if ratio is None:
+            ratio = self._journalled_peak(symbol, now)
+        if market_open:
+            look = price / average
+            before = self._looks.get(symbol)
+            if before is None:
+                self._looks[symbol] = (now, look)
+            elif now - before[0] >= LOOK_GAP:
+                ratio = max(ratio, min(before[1], look))
+                self._looks[symbol] = (now, look)
+        self._peaks[symbol] = ratio
+        return average * ratio
+
+    def _journalled_peak(self, symbol: str, now: datetime) -> Decimal:
+        """The peak after a restart, as a ratio to the entry price: the highest one a stop of this
+        position was placed or raised by (at most MIN_STOP_RAISE under the real one)."""
+
+        def of(event: str, since: datetime) -> list[tuple[datetime, dict[str, Any]]]:
+            rows = self.audit_repo.events(event, since, now + timedelta(days=1))
+            return [(when, d) for when, d in rows if d.get("symbol") == symbol]
+
+        entered = max((when for when, _ in of("fractional_entry", EPOCH)), default=EPOCH)
+        return max(
+            (
+                Decimal(d["peak"]) / Decimal(d["average_entry"])
+                for event in ("fractional_stop_placed", "fractional_stop_raised")
+                for _, d in of(event, entered)
+                if d.get("peak")
+            ),
+            default=Decimal(1),
+        )
+
+    def _raise_stops(
+        self,
+        symbol: str,
+        average: Decimal,
+        peak: Decimal,
+        price: Decimal,
+        stops: list[Any],
+        stop_pct: Decimal,
+        now: datetime,
+    ) -> None:
+        """Moves the standing stops up to where the peak puts them, by replacing their price: the old
+        stop stands until the new one does. A refusal leaves the old one, so nothing is unprotected."""
+        if now < self._raise_after.get(symbol, EPOCH):
+            return
+        stop = stop_price_for(peak, stop_pct)
+        if price <= stop:
+            return  # Alpaca would refuse it; the stop that stands does its work
+        for order in stops:
+            standing = _decimal(order.stop_price, f"the stop price of {symbol}")
+            # Alpaca replaces only an order it has fully taken in
+            if _text(order.status) != "new" or stop < standing * (1 + MIN_STOP_RAISE):
+                continue
+            details = {
+                "symbol": symbol,
+                "quantity": str(order.qty),
+                "from_stop": str(standing),
+                "stop_price": str(stop),
+                "average_entry": str(average),
+                "peak": str(peak),
+                "price": str(price),
+            }
+            try:
+                raised = self.broker.replace_stop_price(str(order.id), float(stop))
+            except Exception as e:
+                self._note_raise_refused(symbol, str(order.id), e, details, now)
+                continue
+            self._journal("fractional_stop_raised", {**details, "order_id": str(raised.id)}, now)
+            logger.info(f"Stop for {symbol} raised from {standing} to {stop}.")
+
+    def _note_raise_refused(
+        self, symbol: str, order_id: str, error: Exception, details: dict[str, Any], now: datetime
+    ) -> None:
+        passing = _may_pass(error)
+        self._raise_after[symbol] = now + (TRANSIENT_RETRY if passing else REFUSED_RETRY)
+        try:
+            status = _text(self.broker.get_order_by_id(order_id).status)
+        except Exception:
+            status = "unknown"
+        if status in (*DONE_STATUSES, "replaced"):
+            # The stop has just filled or gone: the next tick sees what is left of the position
+            logger.info(f"The stop of {symbol} is {status}; it was not raised.")
+            return
+        self._journal(
+            "fractional_stop_raise_refused",
+            {**details, "status": status, "no_answer": passing, "message": str(error)},
+            now,
+        )
+        logger.warning(f"Could not raise the stop of {symbol}; the old one stands: {error}")
 
     def _cancel_entry_rest(self, order: Any, now: datetime) -> bool:
         """Cancels what is still open of a purchase that has filled in part, and waits for it. False:
@@ -742,6 +875,7 @@ class FractionalCycle:
         symbol: str,
         quantity: Decimal,
         average: Decimal,
+        peak: Decimal,  # the average itself without a trailing stop
         price: Decimal,
         missing: Decimal,
         stop_pct: Decimal,
@@ -752,7 +886,7 @@ class FractionalCycle:
         if now < self._retry_after.get(symbol, EPOCH):
             return
         try:
-            stop = stop_price_for(average, stop_pct)
+            stop = stop_price_for(peak, stop_pct)
         except Refused as e:
             self._journal("fractional_stop_refused", {"symbol": symbol, "message": str(e)}, now)
             self._retry_after[symbol] = now + REFUSED_RETRY
@@ -779,12 +913,8 @@ class FractionalCycle:
                 )
             )
         except Exception as e:
-            status = getattr(e, "status_code", None)
-            transient = (
-                not isinstance(e, APIError) or status is None or status == 429 or status >= 500
-            )
             through = PRICE_THROUGH_STOP in str(e)
-            soon = transient or (through and market_open)  # a sale must not wait five minutes
+            soon = _may_pass(e) or (through and market_open)  # a sale must not wait five minutes
             self._retry_after[symbol] = now + (TRANSIENT_RETRY if soon else REFUSED_RETRY)
             self._journal(
                 "fractional_stop_refused",
@@ -829,6 +959,8 @@ class FractionalCycle:
                 "market_open": market_open,
                 "gap_seconds": gap,
                 "covered_before": str(quantity - missing),
+                "average_entry": str(average),
+                "peak": str(peak),
             },
             now,
         )

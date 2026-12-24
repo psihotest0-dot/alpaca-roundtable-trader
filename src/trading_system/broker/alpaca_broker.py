@@ -144,3 +144,10 @@ class AlpacaBroker:
         self.client.cancel_order_by_id(order_id=order_id)
         logger.info(f"Successfully completed Alpaca order cancellation for order_id={order_id}")
         return None
+
+    def replace_stop_price(self, order_id: str, stop_price: float) -> Any:
+        """Moves a standing stop order to another price without cancelling it: Alpaca puts a new order
+        in its place (the old one becomes `replaced`), or refuses and leaves the old one standing."""
+        from alpaca.trading.requests import ReplaceOrderRequest
+
+        return self.client.replace_order_by_id(order_id, ReplaceOrderRequest(stop_price=stop_price))

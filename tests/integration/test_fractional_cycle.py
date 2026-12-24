@@ -34,6 +34,11 @@ WASH_TRADE = APIError(
     '{"code":40310000,"message":"potential wash trade detected. use complex orders"}',
     http_error=SimpleNamespace(response=SimpleNamespace(status_code=403)),
 )
+THROUGH = APIError(
+    '{"code":42210000,"market_price":"87.185","message":"stop price must be less than current '
+    'price","stop_price":"88.79"}',
+    http_error=SimpleNamespace(response=SimpleNamespace(status_code=422)),
+)
 OPEN_STATUSES = {"accepted", "new", "pending_new", "partially_filled", "pending_cancel"}
 
 
@@ -52,6 +57,8 @@ class SecondAccount:
         self.fill_on_cancel: str | None = None  # so many more fill before the cancellation
         self.cancel_goes_through = True
         self.stop_error: Exception | None = None
+        self.replace_error: Exception | None = None
+        self.replacements: list[tuple[str, float]] = []
         self.not_fractionable: set[str] = set()
         self.positions: dict[str, Position] = {}
         self.orders: dict[uuid.UUID, Order] = {}
@@ -103,6 +110,19 @@ class SecondAccount:
                 raise REFUSED  # there is nothing left to cancel
         status = OrderStatus.CANCELED if self.cancel_goes_through else OrderStatus.PENDING_CANCEL
         self.orders[order.id] = order.model_copy(update={"status": status})
+
+    def replace_stop_price(self, order_id: str, stop_price: float) -> Order:
+        """The old order becomes `replaced` and a new one stands in its place, or nothing changes."""
+        self.replacements.append((order_id, stop_price))
+        old = self.orders[uuid.UUID(order_id)]
+        if self.replace_error is not None:
+            raise self.replace_error
+        if _status(old) != "new":
+            raise REFUSED
+        if Decimal(str(stop_price)) >= Decimal(str(self.positions[old.symbol].current_price)):
+            raise THROUGH
+        self.orders[old.id] = old.model_copy(update={"status": OrderStatus.REPLACED})
+        return self.add_stop(old.symbol, old.qty, stop_price)
 
     def submit_order(self, request: Any) -> Order:
         self.requests.append(request)

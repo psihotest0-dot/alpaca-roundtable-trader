@@ -30,8 +30,9 @@ QUANTITY_TOLERANCE = Decimal("0.000001")
 PRICE_THROUGH_STOP = "stop price must be less than current price"
 
 # The order statuses of a stop that is standing (or queued): `held` is the stop leg of a bracket whose
-# entry has filled, kept for the same reason as in execution/engine.py.
-LIVE_STOP_STATUSES = frozenset({"new", "accepted", "pending_new", "held"})
+# entry has filled, kept for the same reason as in execution/engine.py; `pending_replace` still stands
+# until the order with the new price takes its place.
+LIVE_STOP_STATUSES = frozenset({"new", "accepted", "pending_new", "held", "pending_replace"})
 
 
 class Refused(ValueError):
@@ -139,8 +140,8 @@ def size_entry(
 
 def stop_price_for(average_entry: Decimal, stop_loss_pct: Decimal) -> Decimal:
     """The stop of a position: the stop percentage below the REAL average entry price (not the limit,
-    which the live plan measures from), rounded down to a tick. Raises `Refused` if the stop is not a
-    usable price."""
+    which the live plan measures from), or below the peak since then for a trailing stop, rounded down to
+    a tick. Raises `Refused` if the stop is not a usable price."""
     tick = price_tick(average_entry)
     stop = ((average_entry * (1 - stop_loss_pct)) / tick).to_integral_value(
         rounding=ROUND_FLOOR

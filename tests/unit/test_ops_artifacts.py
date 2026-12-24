@@ -274,6 +274,7 @@ def test_the_second_fractional_run_has_ten_places_and_the_ceiling_its_report_jud
     env = _compose()["fractional"]["environment"]
     places, ceiling = int(env["MAX_OPEN_POSITIONS"]), float(env["MAX_GROSS_EXPOSURE_PCT"])
     size = Settings.model_fields["position_size_pct"].default
+    assert env["FRACTIONAL_EXIT"] == "trailing"  # a stop without a target, the same section
     assert places == 10
     assert ceiling == SECOND_RUN_GROSS_CEILING == pytest.approx(places * size)
 

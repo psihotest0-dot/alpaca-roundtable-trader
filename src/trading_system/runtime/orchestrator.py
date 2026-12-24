@@ -254,7 +254,8 @@ class Orchestrator:
             )
         logger.info(
             "Running the FRACTIONAL paper trial: real paper orders in the second account, "
-            f"virtual capital {self.settings.fractional_budget_usd} dollars, the Oracle decides."
+            f"virtual capital {self.settings.fractional_budget_usd} dollars, the Oracle decides, "
+            f"exit: {self.settings.fractional_exit}."
         )
         runner = Runner(
             cycle, cycle.broker, heartbeat=Heartbeat(Path(self.settings.heartbeat_path))
