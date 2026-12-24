@@ -25,6 +25,10 @@ MIN_NOTIONAL = Decimal("1")
 # to within a millionth of a share covers it).
 QUANTITY_TOLERANCE = Decimal("0.000001")
 
+# Alpaca's words when a stop is refused because the price is already at or under it: the one refusal the
+# trial expects (docs/fractional-paper-trial.md, section 3, criterion 2).
+PRICE_THROUGH_STOP = "stop price must be less than current price"
+
 # The order statuses of a stop that is standing (or queued): `held` is the stop leg of a bracket whose
 # entry has filled, kept for the same reason as in execution/engine.py.
 LIVE_STOP_STATUSES = frozenset({"new", "accepted", "pending_new", "held"})

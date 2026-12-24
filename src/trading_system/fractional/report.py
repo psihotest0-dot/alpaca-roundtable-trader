@@ -10,10 +10,13 @@ from statistics import mean, median
 from typing import Any
 from zoneinfo import ZoneInfo
 
+from trading_system.fractional.plan import PRICE_THROUGH_STOP
+
 NEW_YORK = ZoneInfo("America/New_York")
 EPOCH = datetime(2000, 1, 1, tzinfo=timezone.utc)
 
-# The written criteria (section 3). Not to be changed without an entry in the document.
+# The written criteria (section 3; for a run with the Oracle section 7). Not to be changed without an entry
+# in the document.
 MIN_TRADING_DAYS = 20
 MIN_ENTRIES = 15
 MAX_GAP_SECONDS = 120.0  # fill to first stop
@@ -46,6 +49,15 @@ class Report:
     gross_over_ceiling: int = 0
     baseline: str = "not recorded yet"
     unexplained_refusals: int = 0
+    expected_refusals: int = 0  # the price was already through the stop (criterion 2)
+    highest_gross: float = 0.0
+    # The second run, with the Oracle deciding (section 7)
+    with_oracle: bool = False
+    verdicts: Counter[str] = field(default_factory=Counter)  # the model's answers, one per question
+    no_answers: int = 0
+    held_expired: int = 0
+    entries_over_ceiling: int = 0
+    entries_without_approval: int = 0
 
     @property
     def enough(self) -> bool:
@@ -60,7 +72,18 @@ class Report:
             )
         if self.unexplained_refusals:
             out.append(f"{self.unexplained_refusals} order(s) refused by Alpaca")
-        if self.gross_over_ceiling:
+        if self.with_oracle:
+            # Section 7: the ceiling is one of entries, a rise in price after them does not break it
+            if self.entries_over_ceiling:
+                out.append(
+                    f"{self.entries_over_ceiling} entr(ies) that took the gross exposure over 20 % "
+                    "of the capital"
+                )
+            if self.entries_without_approval:
+                out.append(
+                    f"{self.entries_without_approval} entr(ies) without the Oracle's APPROVE before them"
+                )
+        elif self.gross_over_ceiling:
             out.append(
                 f"{self.gross_over_ceiling} pass(es) with gross exposure over 20 % of the capital"
             )
@@ -88,6 +111,7 @@ def build(audit: Any, now: datetime) -> Report:
     report = Report()
     for _, d in events("fractional_baseline")[:1]:
         report.baseline = f"{d['equity']} (budget {d['budget']})"
+        report.with_oracle = d.get("oracle") == "active"
 
     days = set()
     for when, d in events("fractional_cycle"):
@@ -96,13 +120,28 @@ def build(audit: Any, now: datetime) -> Report:
         if str(d.get("skipped") or "").startswith("crashed"):
             report.crashed_passes += 1
         gross_pct = d.get("gross_pct")
-        if gross_pct is not None and float(gross_pct) > GROSS_CEILING + 1e-9:
-            report.gross_over_ceiling += 1
+        if gross_pct is not None:
+            report.highest_gross = max(report.highest_gross, float(gross_pct))
+            report.gross_over_ceiling += float(gross_pct) > GROSS_CEILING + 1e-9
     report.trading_days = len(days)
 
     # An order Alpaca rejected at once was sent but is not an entry (criterion 2 counts it below)
     entries_rejected = len(events("fractional_entry_rejected"))
-    report.entries = len(events("fractional_entry")) - entries_rejected
+    entries = events("fractional_entry")
+    report.entries = len(entries) - entries_rejected
+    last_word: dict[str, list[tuple[datetime, str]]] = {}
+    for when, d in events("fractional_oracle"):
+        if d.get("failed"):
+            report.no_answers += 1
+            continue
+        report.verdicts[str(d["verdict"])] += 1
+        last_word.setdefault(str(d["signal_id"]), []).append((when, str(d["verdict"])))
+    report.held_expired = len(events("fractional_held_expired"))
+    if report.with_oracle:
+        for when, d in entries:
+            said = [v for asked, v in last_word.get(str(d.get("signal_id")), []) if asked <= when]
+            report.entries_without_approval += not said or said[-1] != "APPROVE" or "VETO" in said
+            report.entries_over_ceiling += float(d["gross_after_pct"]) > GROSS_CEILING + 1e-9
     for _, d in events("fractional_refused"):
         report.refused[str(d.get("reason", ""))[:60]] += 1
     pass_starts: dict[str, list[datetime]] = {}
@@ -129,15 +168,20 @@ def build(audit: Any, now: datetime) -> Report:
         report.gaps.append(float(gap))
         if float(gap) > MAX_GAP_SECONDS and not _opening_grace(started):
             report.late_gaps.append(float(gap))
-    report.stops_refused = len(events("fractional_stop_refused"))
+    refusals = events("fractional_stop_refused")
+    report.stops_refused = len(refusals)
+    report.expected_refusals = sum(
+        PRICE_THROUGH_STOP in str(d.get("message", "")) for _, d in refusals
+    )
     report.target_sales = len(events("fractional_target_sold"))
     report.stop_sales = len(events("fractional_stop_sold"))
     report.sale_problems = len(events("fractional_sale_refused"))
     for _, d in events("fractional_alert"):
         report.alerts[str(d.get("title", ""))] += 1
-    # Every refusal of a stop or an entry is Alpaca's word and is written down; none is expected (the
-    # one expected case, a price already through the stop, is sold instead of sent).
-    report.unexplained_refusals = report.stops_refused + entries_rejected
+    # Every refusal of a stop or an entry is Alpaca's word and is written down. One kind is expected
+    # (criterion 2): the price is already through the stop. With the market open the loop sells instead;
+    # with it closed it can only try again, and until 2026-12-24 those tries were counted here.
+    report.unexplained_refusals = report.stops_refused - report.expected_refusals + entries_rejected
     return report
 
 
@@ -148,6 +192,11 @@ def _avg(values: list[float]) -> str:
 def format_report(r: Report) -> str:
     lines = [
         "Fractional paper trial (docs/fractional-paper-trial.md): an operational test, not a test of profit.",
+        *(
+            ["  the second run (section 7): the Oracle decides, only an APPROVE is bought"]
+            if r.with_oracle
+            else []
+        ),
         f"  baseline equity of the account: {r.baseline}",
         f"  trading days with a pass: {r.trading_days} (need {MIN_TRADING_DAYS}); entries: {r.entries} "
         f"(need {MIN_ENTRIES}); passes: {r.passes}, crashed: {r.crashed_passes}",
@@ -173,11 +222,27 @@ def format_report(r: Report) -> str:
             if r.pass_start_gaps
             else ""
         ),
-        f"  stops refused by Alpaca: {r.stops_refused}; sold at the target: {r.target_sales}; "
+        f"  stops refused by Alpaca: {r.stops_refused}"
+        + (
+            f" ({r.expected_refusals} as expected: the price was already through the stop)"
+            if r.expected_refusals
+            else ""
+        )
+        + f"; sold at the target: {r.target_sales}; "
         f"sold below the stop: {r.stop_sales}; sales refused: {r.sale_problems}",
         f"  alerts: {sum(r.alerts.values())}"
         + (f" ({', '.join(f'{n} x {t}' for t, n in r.alerts.most_common())})" if r.alerts else ""),
     ]
+    if r.with_oracle:
+        said = ", ".join(f"{n} x {v}" for v, n in r.verdicts.most_common()) or "none"
+        lines.append(
+            f"  the Oracle's answers: {said}; questions without an answer: {r.no_answers}; "
+            f"signals that expired while they waited: {r.held_expired}"
+        )
+        lines.append(
+            f"  highest gross exposure at the end of a pass: {r.highest_gross:.2%} (descriptive: a rise "
+            "in price after an entry breaks no criterion)"
+        )
     problems = r.failures()
     if not r.enough:
         lines.append(

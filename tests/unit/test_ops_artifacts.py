@@ -232,12 +232,13 @@ def test_the_loops_serve_metrics_on_all_interfaces_inside_their_container() -> N
         assert "METRICS_ENABLED" not in env, f"{name} has no loop to measure"
 
 
-def test_only_trader_observe_and_paper3_reach_the_oracle_and_only_paper3_obeys_it() -> None:
-    """The backend's token goes to the three services that ask the model, and to nobody else. Two of
+def test_who_reaches_the_oracle_and_only_paper3_and_fractional_obey_it() -> None:
+    """The backend's token goes to the four services that ask the model, and to nobody else. Two of
     them are in shadow mode (the default, `${ORACLE_MODE:-shadow}`): the model is heard and not obeyed.
     paper3 is in ACTIVE mode on purpose (owner's decision of 2026-11-21, docs/paper-third-account.md,
-    section 7): its entries wait for the model's word. Its three settings are written out, not read from
-    .env, so that an Oracle switched off or in shadow there cannot leave paper3 trading without the model
+    section 7), and so is fractional in its second run (owner, 2026-12-24, docs/fractional-paper-trial.md,
+    section 7): their entries wait for the model's word. Their three settings are written out, not read from
+    .env, so that an Oracle switched off or in shadow there cannot leave them trading without the model
     while it looks as if the model were in the loop. Going back to shadow is a decision, and this test
     is where it has to be made on purpose."""
     services = _compose()
@@ -246,22 +247,43 @@ def test_only_trader_observe_and_paper3_reach_the_oracle_and_only_paper3_obeys_i
         for name, service in services.items()
         if any(str(key).startswith("ORACLE_") for key in service.get("environment", {}))
     }
-    assert holders == {"trader", "observe", "paper3"}
+    assert holders == {"trader", "observe", "paper3", "fractional"}
     for name in ("trader", "observe"):
         env = services[name]["environment"]
         assert env["ORACLE_MODE"] == "${ORACLE_MODE:-shadow}", name
         assert env["ORACLE_BACKEND_TOKEN"], name
-    paper3 = services["paper3"]["environment"]
-    assert paper3["ORACLE_MODE"] == "active"
-    assert str(paper3["ORACLE_ENABLED"]).lower() == "true"
-    assert paper3["ORACLE_PROVIDER"] == "backend"
-    assert paper3["ORACLE_BACKEND_URL"] and paper3["ORACLE_BACKEND_TOKEN"]
+    for name in ("paper3", "fractional"):
+        env = services[name]["environment"]
+        assert env["ORACLE_MODE"] == "active", name
+        assert str(env["ORACLE_ENABLED"]).lower() == "true", name
+        assert env["ORACLE_PROVIDER"] == "backend", name
+        assert env["ORACLE_BACKEND_URL"] and env["ORACLE_BACKEND_TOKEN"], name
     # Nobody has an id of its own on the wire (owner, 2026-11-21): the backend caches and journals by
     # signal_id alone, and trader trades the same 55 stocks as paper3, so the three callers share one
     # verdict per signal. The option exists in the code (ORACLE_SIGNAL_ID_SUFFIX) and stays off; turning
     # it on for any service is a decision to be recorded in docs/paper-third-account.md, section 7.
-    for name in ("trader", "observe", "paper3"):
+    for name in holders:
         assert "ORACLE_SIGNAL_ID_SUFFIX" not in services[name]["environment"], name
+
+
+def test_the_two_active_loops_keep_databases_of_their_own_and_all_three_are_archived() -> None:
+    """The answers of an active loop must not enter the shadow sample `judge-oracle` reads in trading.db,
+    and the second fractional run must not mix with the first one, which is kept there."""
+    services = _compose()
+    urls = {
+        name: services[name]["environment"]["DATABASE_URL"]
+        for name in ("trader", "paper3", "fractional")
+    }
+    assert urls == {
+        "trader": "sqlite:///./var/trading.db",
+        "paper3": "sqlite:///./var/paper3.db",
+        "fractional": "sqlite:///./var/fractional2.db",
+    }
+    for name in ("paper3", "fractional"):
+        command = services[name]["command"][-1]
+        assert f"alembic -x db_url={urls[name]} upgrade head" in command, name
+        archive = f"--database-url {urls[name]} --name {urls[name].split('/')[-1][:-3]}"
+        assert archive in services["backup"]["command"][-1], name
 
 
 def test_the_loops_that_record_the_signal_context_and_only_they_get_the_earnings_key() -> None:

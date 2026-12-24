@@ -13,6 +13,11 @@ live loop's:
 * a position with no standing stop while the market is open is "unprotected": journalled, alarmed, and
   after five minutes the entries stop (a marker file) until `fractional-resume`.
 
+Since the second run (section 7 of the document) the Oracle decides, as it does for `run --paper`: a
+signal that could be bought is put to the model with its news, only an APPROVE is bought, a VETO ends the
+signal and a HOLD keeps it waiting until it expires. The asking itself is not in this package: it is handed
+in as `question` (runtime/question.py). Without one the loop buys on the signal alone, as in the first run.
+
 Nothing here touches the live loop's trading state (its halt flag, its orders), its Risk or
 Execution. Whatever happens is journalled in `audit_events` under `fractional_*` events.
 """
@@ -31,10 +36,13 @@ from alpaca.trading.requests import LimitOrderRequest, MarketOrderRequest, StopO
 
 from trading_system.data.live_price import UnusableLivePrice, check_live_price
 from trading_system.data.universe import MARKET_SYMBOL, observation_universe
+from trading_system.domain.enums import OracleVerdict
 from trading_system.fractional.plan import (
+    PRICE_THROUGH_STOP,
     QUANTITY_TOLERANCE,
     HardCapExceeded,
     Refused,
+    Sized,
     live_stops_of,
     size_entry,
     stop_cover,
@@ -42,7 +50,7 @@ from trading_system.fractional.plan import (
     target_price_for,
     virtual_equity,
 )
-from trading_system.runtime.cycle import EntriesReport
+from trading_system.runtime.cycle import EntriesReport, HeldSignal, Outcome
 from trading_system.strategy.config import StrategyConfig
 from trading_system.strategy.trend import filter_signals, generate_signals
 
@@ -100,6 +108,7 @@ class FractionalCycle:
         halt_path: Optional[Path] = None,
         sleep: Callable[[float], Any] = time.sleep,
         clock: Callable[[], datetime] = lambda: datetime.now(timezone.utc),
+        question: Any = None,
     ) -> None:
         self.settings = settings
         self.broker = broker
@@ -114,6 +123,9 @@ class FractionalCycle:
         self._unprotected_since: dict[str, datetime] = {}
         self._retry_after: dict[str, datetime] = {}
         self._alerted: set[str] = set()
+        # Who is asked before an entry (runtime/question.py); None: nobody, the first run.
+        self.question = question
+        self._held: dict[str, HeldSignal] = {}  # by signal_id; looked at again on every tick
 
     @property
     def watchlist(self) -> list[str]:
@@ -179,7 +191,12 @@ class FractionalCycle:
             equity = _decimal(self.broker.get_account().equity, "the account's equity")
             self.audit_repo.record(
                 BASELINE_EVENT,
-                {"equity": str(equity), "budget": str(self.settings.fractional_budget_usd)},
+                {
+                    "equity": str(equity),
+                    "budget": str(self.settings.fractional_budget_usd),
+                    # The report judges a run with the Oracle by the criteria of section 7.
+                    "oracle": "off" if self.question is None else "active",
+                },
                 when=now,
             )
             self._baseline = equity
@@ -216,6 +233,7 @@ class FractionalCycle:
                 "retry_later": report.retry_later,
                 "signals": report.signals,
                 "submitted": report.submitted,
+                "held": report.held,
                 "errors": report.errors,
                 **self._numbers(now),
             },
@@ -273,62 +291,66 @@ class FractionalCycle:
 
         report = EntriesReport(signals=len(signals))
         for signal in signals:
-            try:
-                if self._enter(signal, bars_15m, now):
-                    report.submitted += 1
-            except HardCapExceeded as e:
-                logger.error(f"HARD CAP for {signal.symbol}: {e}")
-                self._alert("hardcap", "Fractional order above the hard ceiling", str(e), now)
-                report.errors += 1
-            except Exception as e:  # one broken signal must not stop the others
-                logger.error(f"Error entering {signal.symbol}: {e}")
-                report.errors += 1
+            symbol = signal.symbol
+            bars = HeldSignal(signal, {symbol: bars_15m[symbol]}, {symbol: bars_1h[symbol]})
+            outcome = self._try_to_enter(bars, now)
+            if outcome is Outcome.ORDERED:
+                report.submitted += 1
+            elif outcome is Outcome.HELD:
+                report.held += 1
+                self._held[signal.signal_id or ""] = bars
+            else:
+                self._release(signal.signal_id or "")
+                report.errors += outcome is None
         return report
 
-    def _enter(self, signal: Any, bars_15m: dict[str, pd.DataFrame], now: datetime) -> bool:
-        """One signal to a DAY limit order. False if it was refused (and journalled why)."""
+    def _try_to_enter(self, held: HeldSignal, now: datetime) -> Optional[Outcome]:
+        """What became of the signal; None if it broke. One broken signal must not stop the others."""
+        symbol = held.signal.symbol
+        try:
+            return self._enter(held.signal, held.bars_15m, held.bars_1h, now)
+        except HardCapExceeded as e:
+            logger.error(f"HARD CAP for {symbol}: {e}")
+            self._alert("hardcap", "Fractional order above the hard ceiling", str(e), now)
+        except Exception as e:
+            logger.error(f"Error entering {symbol}: {e}")
+        return None
+
+    def _release(self, signal_id: str) -> None:
+        self._held.pop(signal_id, None)
+        if self.question is not None:
+            self.question.forget(signal_id)
+
+    def _enter(
+        self,
+        signal: Any,
+        bars_15m: dict[str, pd.DataFrame],
+        bars_1h: dict[str, pd.DataFrame],
+        now: datetime,
+    ) -> Outcome:
+        """One signal to a DAY limit order, past the Oracle if there is one. A refusal is journalled with
+        its reason. The cheap checks come first: the model is not asked about a signal that has no place."""
         symbol = signal.symbol
 
-        def refuse(reason: str) -> bool:
+        def refuse(reason: str) -> Outcome:
             logger.info(f"Not entering {symbol}: {reason}")
             self._journal(
                 "fractional_refused",
                 {"symbol": symbol, "signal_id": signal.signal_id, "reason": reason},
                 now,
             )
-            return False
+            return Outcome.DROPPED
 
         if signal.expires_at is not None and signal.expires_at < now:
             return refuse("the signal has expired")
 
-        account = self.broker.get_account()
-        positions = list(self.broker.get_positions())
-        orders = list(self.broker.get_open_orders())
-        pending = [o for o in orders if _text(o.side) == "buy"]
-        if any(o.symbol == symbol for o in pending) or any(p.symbol == symbol for p in positions):
-            return refuse("a position or an entry for the symbol exists")
         asset = self.broker.get_asset(symbol)
         if not (asset.tradable and asset.fractionable):
             return refuse("the asset is not tradable or not fractionable")
 
-        stop_pct = Decimal(str(self.settings.stop_loss_pct))
-        open_gross = sum((_decimal(p.market_value, "market value") for p in positions), Decimal(0))
-        open_risk = sum(
-            (
-                _decimal(p.avg_entry_price, "entry price") * stop_pct * _decimal(p.qty, "quantity")
-                for p in positions
-            ),
-            Decimal(0),
-        )
-        for o in pending:
-            price = _decimal(o.limit_price, "limit price")
-            quantity = _decimal(o.qty, "quantity")
-            open_gross += price * quantity
-            open_risk += price * stop_pct * quantity
-
         reference = Decimal(str(bars_15m[symbol].iloc[-1]["close"]))
         try:
-            live = self.data.fetch_latest_prices([symbol]).get(symbol)
+            live = self._live_price(symbol)
             price = check_live_price(
                 live,
                 reference_close=reference,
@@ -337,26 +359,47 @@ class FractionalCycle:
                 max_deviation_pct=Decimal(str(self.settings.live_price_max_deviation_pct)),
             )
         except UnusableLivePrice as e:
-            return refuse(f"no usable live price: {e}")
+            if self.question is None:
+                return refuse(f"no usable live price: {e}")
+            # As in the live loop: a quiet stock prints again in a minute.
+            logger.warning(f"No entry for {symbol} yet: {e}")
+            return Outcome.HELD
 
-        equity = self._virtual_equity(account, now)
         try:
-            sized = size_entry(
-                equity=equity,
-                reference_price=price,
-                open_positions=len(positions) + len(pending),
-                open_gross=open_gross,
-                open_risk=open_risk,
-                max_positions=self.settings.max_open_positions,
-                position_size_pct=Decimal(str(self.settings.position_size_pct)),
-                max_gross_pct=Decimal(str(self.settings.max_gross_exposure_pct)),
-                max_trade_risk_pct=Decimal(str(self.settings.max_planned_risk_per_trade_pct)),
-                max_total_risk_pct=Decimal(str(self.settings.max_total_planned_open_risk_pct)),
-                limit_buffer_pct=Decimal(str(self.settings.entry_limit_buffer_pct)),
-                stop_loss_pct=stop_pct,
-                take_profit_pct=Decimal(str(self.settings.take_profit_pct)),
-                max_order_notional=Decimal(str(self.settings.fractional_max_order_usd)),
-            )
+            sized, equity, open_gross, positions, account = self._size(symbol, price, now)
+            if self.question is not None:
+                answer = self.question.put(
+                    signal,
+                    bars_15m,
+                    bars_1h,
+                    price,
+                    # Not `now`, the start of the pass: the download takes about a minute here, and a
+                    # HOLD asked about again too early gets the backend's cached answer.
+                    max(now, self._clock()),
+                    equity=equity,
+                    day_start_equity=self._day_start_equity(account, now),
+                    positions=positions,
+                )
+                if answer is None:
+                    return Outcome.HELD
+                self._journal(
+                    "fractional_oracle",
+                    {
+                        "symbol": symbol,
+                        "signal_id": signal.signal_id,
+                        "verdict": answer.verdict.value,
+                        "failed": answer.failed,
+                    },
+                    now,
+                )
+                if answer.verdict is OracleVerdict.VETO:
+                    return Outcome.DROPPED
+                if answer.verdict is not OracleVerdict.APPROVE or answer.failed:
+                    return Outcome.HELD
+                # The model takes seconds: the signal and the account are looked at again.
+                if signal.expires_at is not None and signal.expires_at < self._clock():
+                    return refuse("the signal expired while the Oracle was asked")
+                sized, equity, open_gross, positions, account = self._size(symbol, price, now)
         except HardCapExceeded:
             raise
         except Refused as e:
@@ -384,6 +427,7 @@ class FractionalCycle:
                 "notional": str(sized.notional),
                 "planned_risk": str(sized.planned_risk),
                 "virtual_equity": str(equity),
+                "gross_after_pct": str((open_gross + sized.notional) / equity),
                 "reference_close": str(reference),
                 "live_price": str(price),
             },
@@ -406,8 +450,77 @@ class FractionalCycle:
                 },
                 now,
             )
-            return False
-        return True
+            return Outcome.DROPPED
+        return Outcome.ORDERED
+
+    def _live_price(self, symbol: str) -> Any:
+        """The last trade. When signals can wait, a price that cannot be read is one that is not there
+        yet (`check_live_price` says so); without an Oracle it is an error of the pass, as it was."""
+        try:
+            return self.data.fetch_latest_prices([symbol]).get(symbol)
+        except Exception as e:
+            if self.question is None:
+                raise
+            logger.error(f"Could not fetch a live price for {symbol}: {e}")
+            return None
+
+    def _day_start_equity(self, account: Any, now: datetime) -> Optional[Decimal]:
+        """The virtual capital at the last close, for the day's result the model is told; None if
+        Alpaca does not say."""
+        last = getattr(account, "last_equity", None)
+        if last is None:
+            return None
+        return virtual_equity(
+            Decimal(str(self.settings.fractional_budget_usd)),
+            Decimal(str(last)),
+            self.baseline_equity(now),
+        )
+
+    def _size(
+        self, symbol: str, price: Decimal, now: datetime
+    ) -> tuple[Sized, Decimal, Decimal, list[Any], Any]:
+        """The entry the account has room for at this moment, or `Refused`: the size, the virtual capital
+        and the gross exposure it was sized on, the positions and the account."""
+        account = self.broker.get_account()
+        positions = list(self.broker.get_positions())
+        orders = list(self.broker.get_open_orders())
+        pending = [o for o in orders if _text(o.side) == "buy"]
+        if any(o.symbol == symbol for o in pending) or any(p.symbol == symbol for p in positions):
+            raise Refused("a position or an entry for the symbol exists")
+
+        stop_pct = Decimal(str(self.settings.stop_loss_pct))
+        open_gross = sum((_decimal(p.market_value, "market value") for p in positions), Decimal(0))
+        open_risk = sum(
+            (
+                _decimal(p.avg_entry_price, "entry price") * stop_pct * _decimal(p.qty, "quantity")
+                for p in positions
+            ),
+            Decimal(0),
+        )
+        for o in pending:
+            price = _decimal(o.limit_price, "limit price")
+            quantity = _decimal(o.qty, "quantity")
+            open_gross += price * quantity
+            open_risk += price * stop_pct * quantity
+
+        equity = self._virtual_equity(account, now)
+        sized = size_entry(
+            equity=equity,
+            reference_price=price,
+            open_positions=len(positions) + len(pending),
+            open_gross=open_gross,
+            open_risk=open_risk,
+            max_positions=self.settings.max_open_positions,
+            position_size_pct=Decimal(str(self.settings.position_size_pct)),
+            max_gross_pct=Decimal(str(self.settings.max_gross_exposure_pct)),
+            max_trade_risk_pct=Decimal(str(self.settings.max_planned_risk_per_trade_pct)),
+            max_total_risk_pct=Decimal(str(self.settings.max_total_planned_open_risk_pct)),
+            limit_buffer_pct=Decimal(str(self.settings.entry_limit_buffer_pct)),
+            stop_loss_pct=stop_pct,
+            take_profit_pct=Decimal(str(self.settings.take_profit_pct)),
+            max_order_notional=Decimal(str(self.settings.fractional_max_order_usd)),
+        )
+        return sized, equity, open_gross, positions, account
 
     def _after_entry(self, order: Any, limit: Decimal, reference: Decimal, now: datetime) -> str:
         """Waits a little for the fill, so that the stop goes on at once, and journals the fill.
@@ -448,8 +561,28 @@ class FractionalCycle:
     # ------------------------------------------------------------------ housekeeping
 
     def revisit_held(self, now: datetime) -> int:
-        """Nothing is held back for a second look (no Oracle here): the Runner's call is a no-op."""
-        return 0
+        """Looks again at every signal that waits (a HOLD, no answer, no usable price) while it is
+        valid. Returns how many were bought. Called on every tick that did not look for new entries."""
+        if not self._held or self.halted():
+            return 0  # halted: they stay held, and go on if they are still valid at the resume
+        ordered = 0
+        for signal_id, held in list(self._held.items()):
+            signal = held.signal
+            if signal.expires_at is not None and signal.expires_at <= now:
+                logger.info(f"Held signal {signal.symbol} expired while it waited; dropped.")
+                self._journal(
+                    "fractional_held_expired",
+                    {"symbol": signal.symbol, "signal_id": signal.signal_id},
+                    now,
+                )
+                self._release(signal_id)
+                continue
+            outcome = self._try_to_enter(held, now)
+            if outcome is None or outcome is Outcome.HELD:
+                continue  # one that broke (no network, ...) is tried again too, as in the live loop
+            self._release(signal_id)
+            ordered += outcome is Outcome.ORDERED
+        return ordered
 
     def run_housekeeping(self, now: datetime) -> None:
         steps: tuple[tuple[str, Callable[[], None]], ...] = (
@@ -582,7 +715,9 @@ class FractionalCycle:
             transient = (
                 not isinstance(e, APIError) or status is None or status == 429 or status >= 500
             )
-            self._retry_after[symbol] = now + (TRANSIENT_RETRY if transient else REFUSED_RETRY)
+            through = PRICE_THROUGH_STOP in str(e)
+            soon = transient or (through and market_open)  # a sale must not wait five minutes
+            self._retry_after[symbol] = now + (TRANSIENT_RETRY if soon else REFUSED_RETRY)
             self._journal(
                 "fractional_stop_refused",
                 {
@@ -594,6 +729,19 @@ class FractionalCycle:
                 },
                 now,
             )
+            if through:
+                # Alpaca sees the price at or under the stop, whatever we were told a moment ago: with the
+                # market open it is sold (section 2), with it closed the stop is tried again until the open.
+                logger.warning(f"{symbol} is already through its stop of {stop}: {e}")
+                if market_open:
+                    self._market_sell(
+                        symbol,
+                        quantity,
+                        "fractional_stop_sold",
+                        {"average_entry": str(average), "price": str(price), "stop": str(stop)},
+                        now,
+                    )
+                return
             logger.error(f"Could not place the stop for {symbol}: {e}")
             self._alert(
                 f"stop:{symbol}",

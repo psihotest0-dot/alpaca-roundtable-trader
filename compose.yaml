@@ -33,8 +33,8 @@ x-alpaca-env: &alpaca-env
   DATABASE_URL: sqlite:///./var/trading.db
 
 # The Oracle's settings and the backend's token. Only the services that talk to the backend get them:
-# trader (the live loop), observe (the observer) and paper3 (the real paper orders, the only one in
-# ACTIVE mode: see its comment; a test holds who gets them and in which mode). They come from .env
+# trader (the live loop), observe (the observer), and paper3 and fractional (real paper orders, the two in
+# ACTIVE mode: see their comments; a test holds who gets them and in which mode). They come from .env
 # (git-ignored); with none set the Oracle stays off. The backend calls its token ORACLE_TOKEN and that
 # name may be what .env holds: it is accepted when ORACLE_BACKEND_TOKEN is not set (the bot's own name
 # wins if both are).
@@ -215,8 +215,13 @@ services:
   # placed after each fill and again whenever it is missing, and the take-profit is done by the software.
   # It refuses to run on the live loop's key (FRACTIONAL_FORBIDDEN_KEY_ID is the live loop's key id and is
   # only compared, never used) and shares no state with the live loop: its journal is `fractional_*` rows of
-  # audit_events, its halt is the file var/fractional_halt (`fractional-resume` lifts it). No port, no
-  # Oracle. `docker compose exec fractional python -m trading_system fractional-report` judges it.
+  # audit_events, its halt is the file var/fractional_halt (`fractional-resume` lifts it). No port.
+  # `docker compose exec fractional python -m trading_system fractional-report` judges it.
+  # THE SECOND RUN (owner, 2026-12-24; section 7 of the document): THE ORACLE DECIDES, in ACTIVE mode, by
+  # paper3's rules: only an APPROVE is bought, a VETO ends the signal, a HOLD waits. Fail closed: with the
+  # backend stopped there is no entry (and `health` turns unhealthy); stops and sales are untouched. It has a
+  # database of its own, var/fractional2.db, so its answers never enter the shadow sample in trading.db. The
+  # first run stays there: `docker compose exec trader python -m trading_system fractional-report`.
   fractional:
     image: alpaca-roundtable-trader:latest
     container_name: alpaca-trader-fractional
@@ -226,15 +231,25 @@ services:
     logging: *logging
     stop_grace_period: 30s
     environment:
+      <<: *oracle-env
+      # Written out, not read from .env (which holds the shadow setting of trader and observe).
+      ORACLE_ENABLED: "true"
+      ORACLE_PROVIDER: backend
+      ORACLE_MODE: active
       ALPACA_API_KEY: ${ALPACA_PAPER2_API_KEY:?Put ALPACA_PAPER2_API_KEY in .env}
       ALPACA_SECRET_KEY: ${ALPACA_PAPER2_SECRET_KEY:?Put ALPACA_PAPER2_SECRET_KEY in .env}
       FRACTIONAL_FORBIDDEN_KEY_ID: ${ALPACA_API_KEY:?Put ALPACA_API_KEY in .env}
       IS_PAPER: "true"
-      DATABASE_URL: sqlite:///./var/trading.db
+      DATABASE_URL: sqlite:///./var/fractional2.db
       HEARTBEAT_PATH: ./var/fractional_heartbeat.json
     volumes:
       - trading_var:/app/var
-    command: ["python", "-m", "trading_system", "fractional-run"]
+    command:
+      - sh
+      - -c
+      - |
+        python -m alembic -x db_url=sqlite:///./var/fractional2.db upgrade head || exit 1
+        exec python -m trading_system fractional-run
     healthcheck:
       test: ["CMD", "python", "-m", "trading_system", "health"]
       interval: 60s
@@ -336,8 +351,9 @@ services:
       start_period: 10m
 
   # The archive of the databases OUTSIDE Docker. Every BACKUP_INTERVAL_SECONDS (default 6 hours,
-  # first one at start) it writes a checked, compressed snapshot of trading.db and of paper3.db
-  # (the record of the third account, since 2026-12-12) to ./var/backups on the PC and keeps the
+  # first one at start) it writes a checked, compressed snapshot of trading.db, of paper3.db
+  # (the record of the third account, since 2026-12-12) and of fractional2.db (the second run of the
+  # fractional trial, since 2026-12-24) to ./var/backups on the PC and keeps the
   # newest BACKUP_KEEP of each (default 28 = a week). The caches (observe, research, news, crypto)
   # are rebuilt by their fetch commands and are not archived. It gets no Alpaca keys. If a backup
   # fails the log says "Backup FAILED" (`docker compose logs backup`) and it tries again at the
@@ -361,11 +377,12 @@ services:
         while true; do
           python -m trading_system backup-db --out /backups --keep ${BACKUP_KEEP:-28}
           python -m trading_system backup-db --out /backups --keep ${BACKUP_KEEP:-28} --database-url sqlite:///./var/paper3.db --name paper3
+          python -m trading_system backup-db --out /backups --keep ${BACKUP_KEEP:-28} --database-url sqlite:///./var/fractional2.db --name fractional2
           sleep ${BACKUP_INTERVAL_SECONDS:-21600}
         done
     # An archive newer than 7 hours exists of each database (one every 6).
     healthcheck:
-      test: ["CMD-SHELL", "find /backups -name 'trading-*.db.gz' -mmin -420 | grep -q . && find /backups -name 'paper3-*.db.gz' -mmin -420 | grep -q ."]
+      test: ["CMD-SHELL", "find /backups -name 'trading-*.db.gz' -mmin -420 | grep -q . && find /backups -name 'paper3-*.db.gz' -mmin -420 | grep -q . && find /backups -name 'fractional2-*.db.gz' -mmin -420 | grep -q ."]
       interval: 10m
       timeout: 10s
       retries: 1

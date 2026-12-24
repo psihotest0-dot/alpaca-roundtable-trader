@@ -212,15 +212,49 @@ class Orchestrator:
             audit_repo=AuditRepository(self.session_factory),
             strategy_config=RUNTIME_STRATEGY,
             alerts=LoggingAlertManager(logger),
+            question=self._signal_question() if self.settings.oracle_enabled else None,
+        )
+
+    def _signal_question(self) -> Any:
+        """The asking half of the live cycle, for the fractional loop (runtime/question.py)."""
+        from trading_system.oracle import create_oracle
+        from trading_system.runtime.question import SignalQuestion
+        from trading_system.storage.repositories import (
+            AuditRepository,
+            OracleDecisionRepository,
+            SignalRepository,
+        )
+
+        return SignalQuestion(
+            settings=self.settings,
+            oracle=create_oracle(self.settings, OracleDecisionRepository(self.session_factory)),
+            signal_repo=SignalRepository(self.session_factory),
+            audit_repo=AuditRepository(self.session_factory),
+            strategy_config=RUNTIME_STRATEGY,
+            news=self._open_news(),
         )
 
     def run_fractional(self, handle_signals: bool = True) -> None:
         """Runs the fractional loop until SIGINT or SIGTERM. Positions and stops stay as they are on
-        the way out: the stops are the broker's, and the next start renews what has expired."""
-        cycle = self.build_fractional_cycle()
+        the way out: the stops are the broker's, and the next start renews what has expired.
+
+        Since the second run (section 7 of the document) it runs only with an Oracle that decides: one
+        that is off or in shadow would leave it buying on the signal alone while it looks as if the
+        model were in the loop."""
+        cycle = self.build_fractional_cycle()  # refuses the live loop's key, before anything else
+        settings = self.settings
+        if not (
+            settings.oracle_enabled
+            and settings.oracle_provider == "backend"
+            and settings.oracle_mode == "active"
+        ):
+            raise RuntimeError(
+                "the fractional trial's second run needs the Oracle to decide: set ORACLE_ENABLED=true, "
+                "ORACLE_PROVIDER=backend and ORACLE_MODE=active. Nothing was started."
+            )
         logger.info(
             "Running the FRACTIONAL paper trial: real paper orders in the second account, "
-            f"virtual capital {self.settings.fractional_budget_usd} dollars."
+            f"virtual capital {self.settings.fractional_budget_usd} dollars, the Oracle decides."
         )
         runner = Runner(
             cycle, cycle.broker, heartbeat=Heartbeat(Path(self.settings.heartbeat_path))
