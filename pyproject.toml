@@ -8,11 +8,14 @@ readme = "README.md"
 packages = [{include = "trading_system", from = "src"}]
 
 [tool.poetry.dependencies]
-python = "^3.11"
+python = "^3.15"
 alpaca-py = ">=0.36,<0.46"
 pandas = "^3.1.1"
 numpy = ">=1.26,<3.0"
+pydantic = "^2.14.3"
 pydantic-settings = "^2.2.0"
+python-dotenv = "^1.0"
+requests = "^2.32"
 SQLAlchemy = "^2.0.29"
 alembic = "^1.13.1"
 prometheus-client = ">=0.26,<0.28"
@@ -33,7 +36,8 @@ requires = ["poetry-core"]
 build-backend = "poetry.core.masonry.api"
 
 [tool.ruff]
-target-version = "py311"
+# Not py314 or later: from there `ruff format` rewrites every `except (A, B):` into `except A, B:`.
+target-version = "py313"
 line-length = 100
 
 [tool.ruff.lint]
