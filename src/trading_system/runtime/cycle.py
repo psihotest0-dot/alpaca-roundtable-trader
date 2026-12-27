@@ -34,13 +34,15 @@ from trading_system.oracle.inputs import build_oracle_request
 from trading_system.observability import metrics
 from trading_system.oracle.news_input import select_news
 from trading_system.risk.daily_equity import with_daily_start_equity
+from trading_system.runtime.late_bars import LateBars
 from trading_system.runtime.reconciliation import reconcile_orders, record_fills
 from trading_system.strategy.config import StrategyConfig
 from trading_system.strategy.trend import filter_signals, generate_signals
 
 logger = logging.getLogger(__name__)
 
-# How far back the first look for fills goes when the system starts.
+# How far back the first look for fills goes when the system starts: at least this, and further when the
+# last fill on record is older (the PC may have been off for longer; `fills_known_until`).
 FILLS_LOOKBACK = timedelta(days=2)
 # How often the housekeeping publishes the account's numbers for the metrics (two broker reads).
 ACCOUNT_EVERY_SECONDS = 60.0
@@ -63,6 +65,9 @@ class EntriesReport:
     submitted: int = 0
     held: int = 0  # signals that wait; they are looked at again each tick
     errors: int = 0  # signals that broke in risk or execution: no order, and the cause is a bug
+    # Of runtime/late_bars.py: symbols without the newest bar, and signals on bars that came too late
+    late_symbols: int = 0
+    late_signals: int = 0
 
 
 class Outcome(Enum):
@@ -178,6 +183,7 @@ class TradingCycle:
         # The signal-context recorder (research/context.py, plan section 16.1); None: nothing is recorded.
         self.context = context
         self._fills_after: Optional[datetime] = None
+        self.late_bars = LateBars("live", strategy_config, audit_repo)
         self._held: dict[str, HeldSignal] = {}
         self._model_holds: dict[str, ModelHold] = {}  # by signal_id; only for signals in `_held`
 
@@ -254,6 +260,8 @@ class TradingCycle:
                     "submitted": report.submitted,
                     "held": report.held,
                     "errors": report.errors,
+                    "late_symbols": report.late_symbols,
+                    "late_signals": report.late_signals,
                     # The account's equity at this pass: the daily report reads the day's
                     # course from these (nothing else records it between the two baselines).
                     "equity": self._equity_now(),
@@ -310,6 +318,7 @@ class TradingCycle:
             )
             return EntriesReport(skipped="bar not available yet", retry_later=True)
 
+        late = self.late_bars.look(bars_15m, bars_1h, expected_bar_start, now)
         logger.info("Generating strategy signals...")
         signals = generate_signals(bars_15m, bars_1h, self.strategy_config, now)
 
@@ -320,14 +329,18 @@ class TradingCycle:
             # Without them there is no telling which symbols are already held: no entries.
             logger.error(f"Could not read positions and orders; no entries this cycle: {e}")
             return EntriesReport(
-                skipped="positions unavailable", signals=len(signals), retry_later=True
+                skipped="positions unavailable",
+                signals=len(signals),
+                retry_later=True,
+                late_symbols=late[0],
+                late_signals=late[1],
             )
 
         active_symbols = {p.symbol for p in positions} | {o.symbol for o in open_orders}
         signals = filter_signals(signals, active_symbols)
         logger.info(f"Generated {len(signals)} valid signals.")
 
-        report = EntriesReport(signals=len(signals))
+        report = EntriesReport(signals=len(signals), late_symbols=late[0], late_signals=late[1])
         for signal in signals:
             try:
                 outcome = self._enter(signal, state, bars_15m, bars_1h, now)
@@ -698,5 +711,8 @@ class TradingCycle:
             metrics.reconciled()
 
     def _record_fills(self, now: datetime) -> None:
-        after = self._fills_after or now - FILLS_LOOKBACK
+        after = self._fills_after
+        if after is None:
+            known = self.order_repo.fills_known_until()
+            after = min(now - FILLS_LOOKBACK, known or now)
         _, self._fills_after = record_fills(self.broker, self.order_repo, after)

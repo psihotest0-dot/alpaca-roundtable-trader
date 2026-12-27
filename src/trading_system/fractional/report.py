@@ -64,6 +64,9 @@ class Report:
     stops_lowered: int = 0  # criterion 6: under the stop before it, for the same position
     entries_over_ceiling: int = 0
     entries_without_approval: int = 0
+    # Descriptive, from 2026-12-27 (no criterion reads them)
+    entries_unanswered: int = 0  # Alpaca gave no answer to the order; it was looked up by its id
+    late_signals: int = 0  # crosses on bars that came after their pass (runtime/late_bars.py)
 
     @property
     def enough(self) -> bool:
@@ -204,7 +207,11 @@ def build(audit: Any, now: datetime) -> Report:
             report.late_gaps.append(float(gap))
     raises = events("fractional_stop_raised")
     report.stops_raised = len(raises)
-    report.stops_lowered = _lowered(entries, events("fractional_stop_placed") + raises)
+    unanswered = events("fractional_entry_unanswered")
+    report.entries_unanswered = len(unanswered)
+    report.stops_lowered = _lowered(entries + unanswered, events("fractional_stop_placed") + raises)
+    # trading.db, the journal of the first run, holds the late signals of other loops too
+    report.late_signals = sum(d.get("loop") == "fractional" for _, d in events("late_signal"))
     refusals = events("fractional_stop_refused")
     report.stops_refused = len(refusals)
     report.expected_refusals = sum(_through(d) for _, d in refusals)
@@ -295,6 +302,11 @@ def format_report(r: Report) -> str:
         lines.append(
             f"  highest gross exposure at the end of a pass: {r.highest_gross:.2%} (descriptive: a rise "
             "in price after an entry breaks no criterion)"
+        )
+    if r.entries_unanswered or r.late_signals:
+        lines.append(
+            f"  entries sent without an answer and looked up: {r.entries_unanswered}; signals lost to "
+            f"bars that came late: {r.late_signals} (descriptive)"
         )
     problems = r.failures()
     if not r.enough:

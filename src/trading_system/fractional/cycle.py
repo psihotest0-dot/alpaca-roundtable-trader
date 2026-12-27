@@ -55,6 +55,7 @@ from trading_system.fractional.plan import (
     virtual_equity,
 )
 from trading_system.runtime.cycle import EntriesReport, HeldSignal, Outcome
+from trading_system.runtime.late_bars import LateBars
 from trading_system.strategy.config import StrategyConfig
 from trading_system.strategy.trend import filter_signals, generate_signals
 
@@ -150,6 +151,7 @@ class FractionalCycle:
         # Who is asked before an entry (runtime/question.py); None: nobody, the first run.
         self.question = question
         self._held: dict[str, HeldSignal] = {}  # by signal_id; looked at again on every tick
+        self.late_bars = LateBars("fractional", strategy_config, audit_repo)
 
     @property
     def watchlist(self) -> list[str]:
@@ -259,6 +261,8 @@ class FractionalCycle:
                 "submitted": report.submitted,
                 "held": report.held,
                 "errors": report.errors,
+                "late_symbols": report.late_symbols,
+                "late_signals": report.late_signals,
                 **self._numbers(now),
             },
             now,
@@ -301,6 +305,7 @@ class FractionalCycle:
             )
             return EntriesReport(skipped="bar not available yet", retry_later=True)
 
+        late = self.late_bars.look(bars_15m, bars_1h, expected_bar_start, now)
         signals = generate_signals(bars_15m, bars_1h, self.strategy_config, now)
         try:
             positions = self.broker.get_positions()
@@ -308,12 +313,16 @@ class FractionalCycle:
         except Exception as e:
             logger.error(f"Could not read positions and orders; no entries this pass: {e}")
             return EntriesReport(
-                skipped="positions unavailable", signals=len(signals), retry_later=True
+                skipped="positions unavailable",
+                signals=len(signals),
+                retry_later=True,
+                late_symbols=late[0],
+                late_signals=late[1],
             )
         active = {p.symbol for p in positions} | {o.symbol for o in orders}
         signals = filter_signals(signals, active)
 
-        report = EntriesReport(signals=len(signals))
+        report = EntriesReport(signals=len(signals), late_symbols=late[0], late_signals=late[1])
         for signal in signals:
             symbol = signal.symbol
             bars = HeldSignal(signal, {symbol: bars_15m[symbol]}, {symbol: bars_1h[symbol]})

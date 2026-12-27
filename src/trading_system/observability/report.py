@@ -41,6 +41,7 @@ class DailyReport:
     submitted: int = 0
     held: int = 0
     errors: int = 0
+    late_signals: int = 0  # crosses on bars that came after their pass (runtime/late_bars.py)
     approved: int = 0
     refused: Counter[str] = field(default_factory=Counter)  # reason -> how many
     orders: Counter[str] = field(default_factory=Counter)  # status -> how many
@@ -80,6 +81,7 @@ def build_daily_report(
         report.submitted += int(details.get("submitted") or 0)
         report.held += int(details.get("held") or 0)
         report.errors += int(details.get("errors") or 0)
+        report.late_signals += int(details.get("late_signals") or 0)
         if details.get("equity"):
             equities.append(Decimal(str(details["equity"])))
     if equities:
@@ -154,6 +156,10 @@ def format_daily_report(report: DailyReport) -> str:
         else f"Signals:            {report.signals} -> {report.submitted} became an order, "
         f"{report.held} held"
     )
+    if report.late_signals:
+        lines.append(
+            f"  lost:             {report.late_signals} on bars that came after their pass"
+        )
     refused = sum(report.refused.values())
     lines.append(f"Risk decisions:     {report.approved} approved, {refused} refused")
     if report.refused:

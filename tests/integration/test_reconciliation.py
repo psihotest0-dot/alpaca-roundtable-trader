@@ -273,3 +273,40 @@ def test_fills_of_other_orders_and_other_activity_are_ignored(
     assert saved == 0
     with session_factory() as session:
         assert session.query(FillModel).count() == 0
+
+
+def test_the_record_of_the_fills_says_up_to_when_it_is_complete(repo: OrderRepository) -> None:
+    assert repo.fills_known_until() is None
+    repo.save_broker_order(_db_order("exec_sim", OrderStatus.SUBMITTED, broker_id="dry_run_exec_x"))
+    repo.save_broker_order(_db_order("exec_unsent", OrderStatus.SUBMITTING))
+    assert repo.fills_known_until() is None  # nothing of these can have been bought
+
+    repo.save_broker_order(_db_order("exec_a", OrderStatus.SUBMITTED, broker_id="b-1"))
+    assert repo.fills_known_until() == OLD  # sent, and not one fill on record: from the order on
+
+    newest = NOW + dt.timedelta(hours=1)
+    for n, moment in enumerate((newest, NOW)):
+        repo.save_fill("b-1", f"f-{n}", 150.0, 1.0, moment)
+    assert repo.fills_known_until() == newest
+
+
+@pytest.mark.parametrize(
+    ("last_fill_days_ago", "expected_days"), [(None, 2), (0.5, 2), (9, 9)], ids=str
+)
+def test_the_first_look_for_fills_reaches_back_to_the_last_one_on_record(
+    run_cycle: Any, session_factory: Any, last_fill_days_ago: float | None, expected_days: float
+) -> None:
+    """After nine days with the PC off the fills of the first seven were never asked for."""
+    now = dt.datetime.now(dt.timezone.utc)
+    if last_fill_days_ago is not None:
+        repo = OrderRepository(session_factory)
+        repo.save_broker_order(_db_order("exec_a", OrderStatus.FILLED, broker_id="b-1"))
+        repo.save_fill("b-1", "f-1", 150.0, 1.0, now - dt.timedelta(days=last_fill_days_ago))
+    asked: list[dt.datetime] = []
+
+    def listen(cycle: Any) -> None:
+        cycle.broker.get_fills = lambda after: asked.append(after) or []
+
+    run_cycle(tweak=listen)
+
+    assert abs(asked[0] - (now - dt.timedelta(days=expected_days))) < dt.timedelta(minutes=1)

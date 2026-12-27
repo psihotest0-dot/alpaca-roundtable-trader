@@ -240,6 +240,21 @@ class OrderRepository:
             return False
         return True
 
+    def fills_known_until(self) -> Optional[datetime]:
+        """Up to when the record of the executions is complete, as far as the record itself can tell: the
+        newest stored fill, or before the first one the oldest order that was really sent. None: no order
+        ever went to a broker, so no fill can be missing."""
+        with self._session_factory() as session:
+            newest: Optional[datetime] = session.scalar(select(func.max(FillModel.timestamp)))
+            if newest is None:
+                newest = session.scalar(
+                    select(func.min(BrokerOrderModel.created_at)).where(
+                        BrokerOrderModel.broker_id.is_not(None),
+                        BrokerOrderModel.broker_id.not_like("dry_run_%"),
+                    )
+                )
+        return None if newest is None else _as_utc(newest)
+
 
 class OracleDecisionRepository:
     """What the Oracle said, answer by answer."""

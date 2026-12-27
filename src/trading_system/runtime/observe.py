@@ -46,6 +46,7 @@ from trading_system.data.history import TIMEFRAMES, update_history
 from trading_system.data.live_price import UnusableLivePrice, check_live_price
 from trading_system.domain.models import StrategySignal, TradingState
 from trading_system.runtime.cycle import EntriesReport, TradingCycle
+from trading_system.runtime.late_bars import LateBars
 from trading_system.research.candidates import record_pass
 from trading_system.storage.repositories import MarketBarRepository
 from trading_system.strategy.base import BaseStrategy
@@ -102,6 +103,7 @@ class ObservationCycle(TradingCycle):
             news=news,
             context=context,
         )
+        self.late_bars = LateBars("observe", strategy_config, audit_repo)
         self.store = store
         self.universe = list(universe)  # the bars kept up to date
         self.observed = list(
@@ -160,6 +162,7 @@ class ObservationCycle(TradingCycle):
             )
             return EntriesReport(skipped="bar not available yet", retry_later=True), {}
 
+        late_symbols, late_signals = self.late_bars.look(bars_15m, bars_1h, expected_bar_start, now)
         signals = filter_signals(
             generate_signals(bars_15m, bars_1h, self.strategy_config, now), set()
         )
@@ -174,6 +177,8 @@ class ObservationCycle(TradingCycle):
             "asked": 0,
             "extra_asked": 0,
             "no_price": 0,
+            "late_symbols": late_symbols,
+            "late_signals": late_signals,
         }
         # The candidates' forward test was registered over the observed symbols alone: the control and
         # the bars they get are cut to that set, whatever else the Oracle is asked about.
