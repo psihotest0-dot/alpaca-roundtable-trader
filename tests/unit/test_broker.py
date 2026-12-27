@@ -15,7 +15,7 @@ def settings():
 @patch("trading_system.broker.alpaca_broker.TradingClient")
 def test_broker_init(mock_client, settings):
     _ = AlpacaBroker(settings)
-    mock_client.assert_called_once_with(api_key="test_key", secret_key="test_secret", paper=True)
+    mock_client.assert_called_once_with("test_key", "test_secret", paper=True)
 
 
 @patch("trading_system.broker.alpaca_broker.TradingClient")

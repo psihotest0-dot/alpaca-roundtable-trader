@@ -31,8 +31,8 @@ from typing import Any, Iterable, Optional, Protocol, Sequence
 from alpaca.data.enums import CorporateActionsType
 from alpaca.data.historical.corporate_actions import CorporateActionsClient
 from alpaca.data.requests import CorporateActionsRequest
-from pydantic import SecretStr
 
+from trading_system.common.alpaca_client import keys_of, with_timeout
 from trading_system.common.retry import retry_read_request
 from trading_system.config import Settings
 
@@ -149,17 +149,7 @@ class CorporateActionsFeed:
 
     def __init__(self, settings: Settings, client: Optional[_Client] = None) -> None:
         if client is None:
-            api_key = (
-                settings.alpaca_api_key.get_secret_value()
-                if isinstance(settings.alpaca_api_key, SecretStr)
-                else settings.alpaca_api_key
-            )
-            secret_key = (
-                settings.alpaca_secret_key.get_secret_value()
-                if isinstance(settings.alpaca_secret_key, SecretStr)
-                else settings.alpaca_secret_key
-            )
-            client = CorporateActionsClient(api_key=api_key, secret_key=secret_key)
+            client = with_timeout(CorporateActionsClient(*keys_of(settings)))
         self.client = client
 
     @retry_read_request()

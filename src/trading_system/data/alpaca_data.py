@@ -9,8 +9,8 @@ from alpaca.data.enums import Adjustment, DataFeed
 from alpaca.data.historical import StockHistoricalDataClient
 from alpaca.data.requests import StockBarsRequest, StockLatestTradeRequest
 from alpaca.data.timeframe import TimeFrame, TimeFrameUnit
-from pydantic import SecretStr
 
+from trading_system.common.alpaca_client import keys_of, with_timeout
 from trading_system.common.retry import retry_read_request
 from trading_system.config import Settings
 from trading_system.data.bars import normalize_bars
@@ -47,18 +47,7 @@ class AlpacaData:
 
     def __init__(self, settings: Settings) -> None:
         self.settings = settings
-        api_key = (
-            settings.alpaca_api_key.get_secret_value()
-            if isinstance(settings.alpaca_api_key, SecretStr)
-            else settings.alpaca_api_key
-        )
-        secret_key = (
-            settings.alpaca_secret_key.get_secret_value()
-            if isinstance(settings.alpaca_secret_key, SecretStr)
-            else settings.alpaca_secret_key
-        )
-
-        self.client = StockHistoricalDataClient(api_key=api_key, secret_key=secret_key)
+        self.client = with_timeout(StockHistoricalDataClient(*keys_of(settings)))
         self.feed = settings.data_feed.lower()  # 'iex' or 'sip'
 
     @retry_read_request()

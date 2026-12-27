@@ -22,8 +22,8 @@ from typing import Optional, Sequence
 from alpaca.data.historical.news import NewsClient
 from alpaca.data.models.news import News
 from alpaca.data.requests import NewsRequest
-from pydantic import SecretStr
 
+from trading_system.common.alpaca_client import keys_of, with_timeout
 from trading_system.common.retry import retry_read_request
 from trading_system.config import Settings
 from trading_system.storage.news import NewsItem, NewsRepository
@@ -110,12 +110,7 @@ class NewsFeed:
     """Alpaca's news API behind one read-only call."""
 
     def __init__(self, settings: Settings) -> None:
-        def reveal(key: object) -> str:
-            return key.get_secret_value() if isinstance(key, SecretStr) else str(key)
-
-        self.client = NewsClient(
-            api_key=reveal(settings.alpaca_api_key), secret_key=reveal(settings.alpaca_secret_key)
-        )
+        self.client = with_timeout(NewsClient(*keys_of(settings)))
 
     @retry_read_request()
     def fetch(self, symbols: Sequence[str], start: datetime, end: datetime) -> list[NewsItem]:

@@ -115,6 +115,25 @@ def test_the_stop_moves_only_by_half_a_percent_or_more(held: Any, price: str, st
     assert t.stop == Decimal(stop)
 
 
+def test_an_entry_that_got_no_answer_does_not_take_over_the_peak_of_an_older_position(
+    held: Any, session_factory: Any
+) -> None:
+    """The stop would go on far above the market, and the new position would be sold at once."""
+    t = held()
+    t.look("100", "120", "120")  # the older position: its peak is 20 % over its entry
+    journal = AuditRepository(session_factory)
+    journal.record(
+        "fractional_entry_unanswered", {"symbol": "AAPL"}, when=t.now + timedelta(hours=1)
+    )
+    again = held(SecondAccount())  # the loop started anew, with a new position it never saw filled
+    again.broker.add_position("AAPL", "0.2", "130")
+
+    again.cycle.run_housekeeping(t.now + timedelta(hours=2))
+
+    assert again.stop == Decimal("124.8")  # 4 % under its own entry
+    assert _events(session_factory, "fractional_stop_sold") == []
+
+
 def test_with_the_market_closed_nothing_moves_and_the_new_stop_of_the_night_is_under_the_peak(
     held: Any, session_factory: Any
 ) -> None:

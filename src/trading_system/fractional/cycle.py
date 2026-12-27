@@ -85,6 +85,7 @@ LOOK_GAP = timedelta(seconds=30)
 
 BASELINE_EVENT = "fractional_baseline"
 CYCLE_EVENT = "fractional_cycle"
+ENTRY_UNANSWERED_EVENT = "fractional_entry_unanswered"
 
 
 def _text(value: Any) -> str:
@@ -438,7 +439,7 @@ class FractionalCycle:
             limit_price=float(sized.limit_price),
             client_order_id=client_order_id,
         )
-        order = self.broker.submit_order(request)
+        order = self._submit_entry(request, now)
         self._peaks.pop(symbol, None)  # those of an earlier position in the same stock
         self._looks.pop(symbol, None)
         self._journal(
@@ -478,6 +479,29 @@ class FractionalCycle:
             )
             return Outcome.DROPPED
         return Outcome.ORDERED
+
+    def _submit_entry(self, request: LimitOrderRequest, now: datetime) -> Any:
+        """Sends the entry. No answer does not mean no order (a timeout, a server error): Alpaca is asked
+        for it by our own id. If that says nothing either, the entry fails here, and an order that does
+        stand is still looked after: every tick cancels what is too old and protects what was bought."""
+        try:
+            return self.broker.submit_order(request)
+        except Exception as e:
+            if not _may_pass(e):
+                raise
+            logger.error(f"No answer to the entry {request.symbol}; asking whether it stands: {e}")
+            # On record before the question: the peak of an earlier position must not outlive it.
+            self._journal(
+                ENTRY_UNANSWERED_EVENT,
+                {
+                    "symbol": request.symbol,
+                    "client_order_id": request.client_order_id,
+                    "message": str(e),
+                },
+                now,
+            )
+            self._sleep(CANCEL_POLL_SECONDS)
+            return self.broker.get_order_by_client_id(request.client_order_id)
 
     def _usable_price(self, symbol: str, reference: Decimal) -> Decimal:
         """The last trade if an entry can be planned around it, or `UnusableLivePrice`."""
@@ -749,7 +773,8 @@ class FractionalCycle:
             rows = self.audit_repo.events(event, since, now + timedelta(days=1))
             return [(when, d) for when, d in rows if d.get("symbol") == symbol]
 
-        entered = max((when for when, _ in of("fractional_entry", EPOCH)), default=EPOCH)
+        entries = [*of("fractional_entry", EPOCH), *of(ENTRY_UNANSWERED_EVENT, EPOCH)]
+        entered = max((when for when, _ in entries), default=EPOCH)
         return max(
             (
                 Decimal(d["peak"]) / Decimal(d["average_entry"])

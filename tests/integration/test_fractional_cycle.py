@@ -11,6 +11,7 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
+import requests
 from alpaca.common.exceptions import APIError
 from alpaca.trading.enums import AccountStatus, OrderStatus
 from alpaca.trading.models import Clock, Order, Position, TradeAccount
@@ -39,6 +40,10 @@ THROUGH = APIError(
     'price","stop_price":"88.79"}',
     http_error=SimpleNamespace(response=SimpleNamespace(status_code=422)),
 )
+NOT_FOUND = APIError(
+    '{"code":40410000,"message":"order not found"}',
+    http_error=SimpleNamespace(response=SimpleNamespace(status_code=404)),
+)
 OPEN_STATUSES = {"accepted", "new", "pending_new", "partially_filled", "pending_cancel"}
 
 
@@ -53,6 +58,10 @@ class SecondAccount:
         self.fill_entries = False
         self.filled_at = NOW
         self.reject_entries = False  # Alpaca takes the buy and rejects it at once
+        self.entry_error: Exception | None = (
+            None  # what the sender of a buy hears instead of an answer
+        )
+        self.entry_taken = True  # with an `entry_error`: whether Alpaca has the order all the same
         self.fill_part: str | None = None  # only this many shares of an entry fill at first
         self.fill_on_cancel: str | None = None  # so many more fill before the cancellation
         self.cancel_goes_through = True
@@ -99,6 +108,12 @@ class SecondAccount:
     def get_order_by_id(self, order_id: str) -> Order:
         return self.orders[uuid.UUID(order_id)]
 
+    def get_order_by_client_id(self, client_order_id: str) -> Order:
+        for order in self.orders.values():
+            if order.client_order_id == client_order_id:
+                return order
+        raise NOT_FOUND
+
     # -- what the loop does
     def cancel_order_by_id(self, order_id: str) -> None:
         self.cancelled.append(order_id)
@@ -143,6 +158,8 @@ class SecondAccount:
         assert kind == "LimitOrderRequest" and side == "buy", f"the loop sent a {kind} {side}"
         assert str(request.time_in_force.value) == "day"  # fractional orders are DAY only
         assert getattr(request, "order_class", None) in (None, "simple")  # no bracket
+        if self.entry_error is not None and not self.entry_taken:
+            raise self.entry_error
         if self.reject_entries:
             return self._store(request, "limit", "rejected")
         order = self._store(
@@ -155,6 +172,8 @@ class SecondAccount:
             self.add_position(request.symbol, request.qty, request.limit_price)
         if self.fill_part is not None:
             self.fill_more(order, self.fill_part)
+        if self.entry_error is not None:
+            raise self.entry_error
         return order
 
     # -- helpers for the tests
@@ -426,6 +445,46 @@ def test_an_entry_alpaca_rejects_at_once_is_journalled_and_not_counted(
     (rejected,) = _events(session_factory, "fractional_entry_rejected")
     assert rejected["symbol"] == "MSFT" and rejected["client_order_id"].startswith("frac-")
     assert _events(session_factory, "fractional_fill") == []
+
+
+def test_an_entry_without_an_answer_that_stands_at_alpaca_is_an_entry_like_any_other(
+    make_cycle: Any, session_factory: Any
+) -> None:
+    broker = SecondAccount()
+    broker.fill_entries = True
+    broker.entry_error = requests.exceptions.ReadTimeout("no answer")
+    setup = make_cycle(broker=broker)
+
+    report = _entries(setup)
+
+    assert (report.submitted, report.errors) == (1, 0)
+    assert [type(r).__name__ for r in broker.requests] == ["LimitOrderRequest", "StopOrderRequest"]
+    assert len(broker.stops("MSFT")) == 1
+    (entry,) = _events(session_factory, "fractional_entry")
+    (unanswered,) = _events(session_factory, "fractional_entry_unanswered")
+    assert unanswered["client_order_id"] == entry["client_order_id"]
+
+
+def test_an_entry_without_an_answer_that_alpaca_does_not_know_is_an_error_and_not_sent_again(
+    make_cycle: Any, session_factory: Any
+) -> None:
+    broker = SecondAccount()
+    broker.entry_error, broker.entry_taken = requests.exceptions.ReadTimeout("no answer"), False
+    setup = make_cycle(broker=broker)
+
+    report = _entries(setup)
+
+    assert (report.submitted, report.errors) == (0, 1) and len(broker.requests) == 1
+    assert _events(session_factory, "fractional_entry") == []
+
+
+def test_a_refused_entry_is_not_looked_up(make_cycle: Any, session_factory: Any) -> None:
+    broker = SecondAccount()
+    broker.entry_error, broker.entry_taken = REFUSED, False
+    setup = make_cycle(broker=broker)
+
+    assert _entries(setup).errors == 1
+    assert _events(session_factory, "fractional_entry_unanswered") == []
 
 
 def test_the_baseline_is_written_once_and_read_back(make_cycle: Any, session_factory: Any) -> None:

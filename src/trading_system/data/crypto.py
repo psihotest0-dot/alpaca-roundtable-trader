@@ -25,6 +25,7 @@ from alpaca.data.historical.crypto import CryptoHistoricalDataClient
 from alpaca.data.requests import CryptoBarsRequest
 from alpaca.data.timeframe import TimeFrame
 
+from trading_system.common.alpaca_client import with_timeout
 from trading_system.data.bars import normalize_bars
 from trading_system.storage.repositories import MarketBarRepository
 
@@ -78,7 +79,7 @@ class CryptoDailyFeed:
     """Alpaca's crypto daily bars, with no key (or with one, if a client is given)."""
 
     def __init__(self, client: Optional[Any] = None):
-        self.client = client if client is not None else CryptoHistoricalDataClient()
+        self.client = client if client is not None else with_timeout(CryptoHistoricalDataClient())
 
     def fetch(
         self, symbols: Sequence[str], start: datetime, end: datetime

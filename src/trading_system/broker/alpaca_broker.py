@@ -3,8 +3,8 @@ import datetime
 from typing import Any
 
 from alpaca.trading.client import TradingClient
-from pydantic import SecretStr
 
+from trading_system.common.alpaca_client import keys_of, with_timeout
 from trading_system.common.retry import retry_read_request
 from trading_system.config import Settings
 
@@ -21,18 +21,7 @@ class AlpacaBroker:
             raise ValueError("Live trading is not supported. IS_PAPER must be True.")
 
         self.settings = settings
-        api_key = (
-            settings.alpaca_api_key.get_secret_value()
-            if isinstance(settings.alpaca_api_key, SecretStr)
-            else settings.alpaca_api_key
-        )
-        secret_key = (
-            settings.alpaca_secret_key.get_secret_value()
-            if isinstance(settings.alpaca_secret_key, SecretStr)
-            else settings.alpaca_secret_key
-        )
-
-        self.client = TradingClient(api_key=api_key, secret_key=secret_key, paper=True)
+        self.client = with_timeout(TradingClient(*keys_of(settings), paper=True))
 
     @retry_read_request()
     def get_clock(self) -> Any:
