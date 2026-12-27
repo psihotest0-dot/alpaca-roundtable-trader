@@ -1,6 +1,7 @@
 """The metrics module (observability/metrics.py): what is published and what is not, the helpers the
 loops call (they never raise), and the /metrics page itself."""
 
+import logging
 import re
 import socket
 import time
@@ -239,3 +240,14 @@ def test_a_metric_that_breaks_never_breaks_the_caller(call: Any) -> None:
     ]
     with patch.multiple(metrics, **{n: Broken() for n in names}):
         assert call() is None  # no exception
+
+
+def test_every_alert_line_of_a_loop_is_counted() -> None:
+    """The rule AlpacaFractionalAlert reads this: until 2026-12-27 an alert was a line in the log."""
+    from trading_system.observability.alerts import LoggingAlertManager
+
+    before = _value("alpaca_loop_alerts_total")
+
+    LoggingAlertManager(logging.getLogger("test")).send_alert("Title", "message")
+
+    assert _value("alpaca_loop_alerts_total") == before + 1

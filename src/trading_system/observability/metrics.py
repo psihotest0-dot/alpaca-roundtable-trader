@@ -11,7 +11,7 @@ Prometheus metrics of the trading system.
   measured". Those are kept below in a private registry that no server exposes (`NOT_WIRED`) and move up
   the day something sets them.
 * **A metric must never be able to hurt the trading.** Everything the loops call is one of the small
-  functions at the end (`beat`, `entries_pass`, `rejected`, `account`, `candidate_pass`), each wrapped so
+  functions at the end (`beat`, `entries_pass`, `alert_raised`, `account`, ...), each wrapped so
   that whatever goes wrong is swallowed. Without `METRICS_ENABLED` nothing is served; the counters still
   count in memory, which costs nothing.
 """
@@ -57,6 +57,10 @@ SIGNALS_FOUND = Counter("alpaca_signals_total", "Signals found by the strategy o
 ENTRIES_ERRORS = Counter(
     "alpaca_entries_errors_total", "Signals that broke in risk or execution, and crashed passes"
 )
+
+# Every `ALERT:` line of a loop (observability/alerts.py): the ones no other metric tells of are a stop that
+# could not be placed, a refused sale and halted entries of the fractional loop.
+LOOP_ALERTS = Counter("alpaca_loop_alerts_total", "Alerts raised by the loop (ALERT: in its log)")
 
 # Use labels for reason, but do NOT use unique IDs like signal_id or order_id
 REJECTED_SIGNALS = Counter(
@@ -210,6 +214,11 @@ def entries_pass(
         ENTRIES_ERRORS.inc(errors)
     if outcome in ("ok", "skipped"):
         LAST_ENTRIES_TIMESTAMP.set(time.time() if when is None else when)
+
+
+@_safely
+def alert_raised() -> None:
+    LOOP_ALERTS.inc()
 
 
 @_safely

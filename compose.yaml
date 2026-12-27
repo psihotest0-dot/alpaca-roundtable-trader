@@ -6,7 +6,7 @@ name: alpaca-roundtable-trader
 # var/trading.db on the host any more; do not run the CLI on the host, run it in the container.
 # Docker Desktop shows the containers under Containers and the volume under Volumes.
 #
-#   docker compose up -d                                          start trader and data
+#   docker compose up -d                                          start all the services
 #   docker compose logs -f trader                                 follow the trading loop
 #   docker compose exec trader python -m trading_system status    ask the running system
 #   docker compose exec trader python -m trading_system backtest --days 90
@@ -46,11 +46,11 @@ x-oracle-env: &oracle-env
   ORACLE_BACKEND_TOKEN: ${ORACLE_BACKEND_TOKEN:-${ORACLE_TOKEN:-}}
   ORACLE_TIMEOUT_SECONDS: ${ORACLE_TIMEOUT_SECONDS:-10}
 
-# The metrics page (Prometheus text format) of the three loops, trader, observe and paper3: the Go
+# The metrics page (Prometheus text format) of the four loops, trader, observe, paper3 and fractional: the Go
 # backend's Prometheus reads it, and its Grafana shows it (docs/operations.md, "Metrics"; the rules and
 # the dashboard are in ops/). Inside the container the server must listen on all interfaces (the host
 # cannot reach a container's 127.0.0.1); what keeps it off the network is that the port is published
-# on 127.0.0.1 of the PC only. All three use 9100 inside, the PC sees 9101, 9102 and 9103.
+# on 127.0.0.1 of the PC only. All four use 9100 inside, the PC sees 9101, 9102, 9103 and 9104.
 x-metrics-env: &metrics-env
   METRICS_ENABLED: "true"
   METRICS_HOST: 0.0.0.0
@@ -73,9 +73,8 @@ services:
     memswap_limit: 1g
     logging: *logging
     stop_grace_period: 30s
-    # The Oracle settings (and the backend's token) reach THIS service only: data, news and
-    # backup have nothing to do with the model and do not get the token. They come from .env
-    # (git-ignored); with none set the Oracle stays off. The Go backend is on the PC's loopback
+    # The Oracle settings (and the backend's token): see x-oracle-env above for who gets them. data, news,
+    # forward and backup have nothing to do with the model and do not get the token. The Go backend is on the PC's loopback
     # and Docker Desktop forwards host.docker.internal to it (no extra_hosts needed there; on
     # plain Linux Docker add `extra_hosts: ["host.docker.internal:host-gateway"]`).
     environment:
@@ -142,7 +141,8 @@ services:
   # news API has about the 155 symbols we follow, about 500 articles a working day) up to date
   # every 5 minutes. It is a cache in a file of its own, not part of trading.db or its backups:
   # Alpaca keeps its news from 2015 and `fetch-news --days N` fills a gap again. Read-only calls
-  # to Alpaca. Nothing reads it yet; it is being collected for the Oracle (Phase 2.2).
+  # to Alpaca. The loops that ask the Oracle read it (runtime/cycle.py: the news of a signal's stock and
+  # the event register), and so do the judges of its answers later.
   news:
     image: alpaca-roundtable-trader:latest
     container_name: alpaca-trader-news
@@ -215,7 +215,7 @@ services:
   # placed after each fill and again whenever it is missing, and the exit is the software's (FRACTIONAL_EXIT).
   # It refuses to run on the live loop's key (FRACTIONAL_FORBIDDEN_KEY_ID is the live loop's key id and is
   # only compared, never used) and shares no state with the live loop: its journal is `fractional_*` rows of
-  # audit_events, its halt is the file var/fractional_halt (`fractional-resume` lifts it). No port.
+  # audit_events, its halt is the file var/fractional_halt (`fractional-resume` lifts it).
   # `docker compose exec fractional python -m trading_system fractional-report` judges it.
   # THE SECOND RUN (owner, 2026-12-24; section 7 of the document): THE ORACLE DECIDES, in ACTIVE mode, by
   # paper3's rules: only an APPROVE is bought, a VETO ends the signal, a HOLD waits. Fail closed: with the
@@ -231,7 +231,7 @@ services:
     logging: *logging
     stop_grace_period: 30s
     environment:
-      <<: *oracle-env
+      <<: [*oracle-env, *metrics-env]
       # Written out, not read from .env (which holds the shadow setting of trader and observe).
       ORACLE_ENABLED: "true"
       ORACLE_PROVIDER: backend
@@ -249,6 +249,9 @@ services:
       FRACTIONAL_EXIT: trailing
       DATABASE_URL: sqlite:///./var/fractional2.db
       HEARTBEAT_PATH: ./var/fractional_heartbeat.json
+    # Its /metrics (2026-12-27), scraped as host.docker.internal:9104 with service="fractional"; loopback only.
+    ports:
+      - "127.0.0.1:9104:9100"
     volumes:
       - trading_var:/app/var
     command:
@@ -266,7 +269,7 @@ services:
 
   # The live strategy with REAL paper orders on the THIRD paper account (docs/paper-third-account.md; keys
   # ALPACA_PAPER3_*, account ends 05IN): `run --paper`, the same code as the dry-run loop `trader`, which stays
-  # unchanged as the twin. Whole shares, the full bracket (stop and target, GTC), the same 22 symbols and the
+  # unchanged as the twin. Whole shares, the full bracket (stop and target, GTC), the same 55 stocks and the
   # same percentages; what differs is the account, the limit of positions (20 instead of 5, gross 80 % instead
   # of 20 %) and a database of its own (var/paper3.db), so it shares no order, position or halt with `trader`.
   # THE ORACLE IS ON, IN ACTIVE MODE, since 2026-11-21 (owner's decision, docs/paper-third-account.md, section 7):
@@ -274,7 +277,7 @@ services:
   # backend that does not answer) keeps it waiting until it expires, and only an APPROVE lets it go on to risk
   # and the order. `trader` stays in shadow mode on the same signals and is the control: its simulated trades
   # are the strategy alone. Fail closed: with the backend stopped, or the token wrong, paper3 makes NO entry
-  # (and `health` turns unhealthy); exits are untouched, the stops are the broker's. No port. Stop it with
+  # (and `health` turns unhealthy); exits are untouched, the stops are the broker's. Stop it with
   # `docker compose stop paper3`; open positions keep their stop and target at Alpaca. Paper money only
   # (IS_PAPER is forced to true by the settings).
   paper3:

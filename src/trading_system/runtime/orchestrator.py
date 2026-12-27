@@ -257,6 +257,7 @@ class Orchestrator:
             f"virtual capital {self.settings.fractional_budget_usd} dollars, the Oracle decides, "
             f"exit: {self.settings.fractional_exit}."
         )
+        self._start_metrics()
         runner = Runner(
             cycle, cycle.broker, heartbeat=Heartbeat(Path(self.settings.heartbeat_path))
         )

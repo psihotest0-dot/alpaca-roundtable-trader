@@ -54,7 +54,13 @@ from trading_system.fractional.plan import (
     target_price_for,
     virtual_equity,
 )
-from trading_system.runtime.cycle import EntriesReport, HeldSignal, Outcome
+from trading_system.observability import metrics
+from trading_system.runtime.cycle import (
+    ACCOUNT_EVERY_SECONDS,
+    EntriesReport,
+    HeldSignal,
+    Outcome,
+)
 from trading_system.runtime.late_bars import LateBars
 from trading_system.strategy.config import StrategyConfig
 from trading_system.strategy.trend import filter_signals, generate_signals
@@ -152,6 +158,8 @@ class FractionalCycle:
         self.question = question
         self._held: dict[str, HeldSignal] = {}  # by signal_id; looked at again on every tick
         self.late_bars = LateBars("fractional", strategy_config, audit_repo)
+        self._account_published = float("-inf")  # time.monotonic() of the last publish
+        self._peak_capital: Optional[float] = None  # read from the journal at the first publish
 
     @property
     def watchlist(self) -> list[str]:
@@ -276,6 +284,7 @@ class FractionalCycle:
             positions = list(self.broker.get_positions())
             equity = self._virtual_equity(self.broker.get_account(), now)
             gross = sum((_decimal(p.market_value, "market value") for p in positions), Decimal(0))
+            self._publish(equity, len(positions), gross)
             return {
                 "virtual_equity": str(equity),
                 "positions": len(positions),
@@ -285,6 +294,27 @@ class FractionalCycle:
         except Exception as e:
             logger.debug(f"Could not read the numbers of the pass: {e}")
             return {}
+
+    def _publish(self, equity: Decimal, positions: int, gross: Decimal) -> None:
+        """The same numbers for Grafana: the VIRTUAL capital, not the million the account holds."""
+        self._account_published = time.monotonic()
+        if self._peak_capital is None:
+            known = self.audit_repo.highest(CYCLE_EVENT, "virtual_equity")
+            self._peak_capital = float(equity) if known is None else known
+        self._peak_capital = max(self._peak_capital, float(equity))
+        metrics.account(
+            float(equity),
+            positions,
+            float(gross / equity) if equity > 0 else 0.0,
+            self._peak_capital,
+        )
+
+    def _publish_account(self, now: datetime) -> None:
+        if time.monotonic() - self._account_published >= ACCOUNT_EVERY_SECONDS:
+            self._account_published = (
+                time.monotonic()
+            )  # also when it fails: once a minute is enough
+            self._numbers(now)
 
     def _run_entries(self, now: datetime, expected_bar_start: datetime) -> EntriesReport:
         if self.halted():
@@ -663,6 +693,7 @@ class FractionalCycle:
         steps: tuple[tuple[str, Callable[[], None]], ...] = (
             ("cancel stale entries", lambda: self._cancel_stale_entries(now)),
             ("manage positions", lambda: self._manage_positions(now)),
+            ("publish account", lambda: self._publish_account(now)),
         )
         for name, step in steps:
             try:
@@ -754,6 +785,8 @@ class FractionalCycle:
         for by_symbol in kept:
             for symbol in set(by_symbol) - held:
                 del by_symbol[symbol]
+        # What stood without a stop with the market open and still does, now that all have been seen to
+        metrics.protection_checked(len(self._unprotected_since))
 
     def _peak(
         self, symbol: str, average: Decimal, price: Decimal, market_open: bool, now: datetime

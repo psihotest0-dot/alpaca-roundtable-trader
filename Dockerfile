@@ -30,7 +30,7 @@ COPY . .
 # Install the project itself (src/trading_system) without touching the dependencies again.
 RUN poetry install --only-root --no-interaction --no-ansi
 
-# var/ holds the SQLite database, logs and the local vector store. It is git-ignored and
+# var/ holds the SQLite databases, the logs and the heartbeats. It is git-ignored and
 # excluded from the build context, so create it; `alembic upgrade head` needs it to exist.
 RUN mkdir -p /app/var
 

@@ -1,6 +1,8 @@
 import logging
 from abc import ABC, abstractmethod
 
+from trading_system.observability import metrics
+
 
 class AlertManager(ABC):
     """Interface for sending critical alerts."""
@@ -13,12 +15,13 @@ class AlertManager(ABC):
 
 class LoggingAlertManager(AlertManager):
     """
-    Implements AlertManager by logging the alert.
-    No undocumented external services are used.
+    Implements AlertManager by logging the alert, and counts it for Prometheus (whose Alertmanager
+    is what sends anything out). No undocumented external services are used.
     """
 
     def __init__(self, logger: logging.Logger) -> None:
         self.logger = logger
 
     def send_alert(self, title: str, message: str) -> None:
+        metrics.alert_raised()
         self.logger.critical(f"ALERT: {title} - {message}", extra={"component": "AlertManager"})

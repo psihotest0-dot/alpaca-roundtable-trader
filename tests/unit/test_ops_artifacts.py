@@ -40,7 +40,7 @@ MATCHER_LABEL = re.compile(r"([A-Za-z_][A-Za-z0-9_]*)\s*(?:=~|!~|!=|=)")
 GROUPING = re.compile(r"\b(?:by|without)\s*\(([^)]*)\)")
 LEGEND_LABEL = re.compile(r"\{\{\s*([A-Za-z_][A-Za-z0-9_]*)\s*\}\}")
 # Labels that Prometheus puts on every scraped series: instance and job by itself, service by the
-# `labels:` of the three targets in the backend's prometheus.yml (trader / observer / paper3).
+# `labels:` of the four targets in the backend's prometheus.yml (trader / observer / paper3 / fractional).
 SCRAPE_LABELS = {"instance", "job", "service"}
 
 
@@ -100,7 +100,7 @@ def test_every_metric_and_label_in_an_expression_is_published(
     )
 
 
-# Series that only the trading loops (trader and paper3) ever set. The observer exports them too, at 0
+# Series that only the trading loops (trader, paper3 and fractional) ever set. The observer exports them too, at 0
 # for good (an unlabelled gauge is exported from the first scrape, before anything sets it), so an
 # expression that reads one without a filter on the trading loops alerts on, or draws, a 0 that means
 # "never set": a timestamp of 0 looks infinitely stale, an equity of 0 looks like a wiped account.
@@ -115,9 +115,9 @@ TRADING_LOOPS_ONLY = (
 )
 
 
-# The filters that keep the observer out: one trading loop, or both.
+# The filters that keep the observer out: one trading loop, or a list of them.
 LOOP_FILTER = re.compile(
-    r'service\s*(=\s*"(trader|paper3)"|=~\s*"(trader\|paper3|paper3\|trader)")'
+    r'service\s*(=\s*"(trader|paper3|fractional)"|=~\s*"trader\|paper3(\|fractional)?")'
 )
 
 
@@ -128,22 +128,25 @@ def test_a_series_only_the_trading_loops_set_is_read_with_their_filter(
     for name in TRADING_LOOPS_ONLY:
         for use in re.finditer(r"\b" + name + r"\b(\{[^}]*\})?", expr):
             assert LOOP_FILTER.search(use.group(1) or ""), (
-                f"{where} reads {name} without a filter on trader / paper3: the observer exports it "
+                f"{where} reads {name} without a filter on the trading loops: the observer exports it "
                 "as 0"
             )
+            # Nothing in the fractional loop reconciles orders: there this number is a 0 for good
+            if name == "alpaca_reconcile_timestamp_seconds":
+                assert "fractional" not in use.group(1), where
 
 
-def test_the_safety_rules_watch_paper3_too() -> None:
-    """paper3 holds real paper positions with real bracket orders (since 2026-11-19): a position of
-    paper3 without a stop must reach the owner like one of the trader's."""
+def test_the_safety_rules_watch_paper3_and_fractional_too() -> None:
+    """Both hold real paper positions: one of theirs without a stop must reach the owner like one of the
+    trader's. The fractional trial had no metrics and no rule until 2026-12-27."""
     rules = yaml_load(RULES.read_text(encoding="utf-8"))
     by_name = {rule["alert"]: rule for group in rules["groups"] for rule in group["rules"]}
-    for name in (
-        "AlpacaUnprotectedPositions",
-        "AlpacaProtectionCheckStale",
-        "AlpacaReconcileStale",
-    ):
-        assert 'service=~"trader|paper3"' in by_name[name]["expr"], name
+    for name, loops in {
+        "AlpacaUnprotectedPositions": "trader|paper3|fractional",
+        "AlpacaProtectionCheckStale": "trader|paper3|fractional",
+        "AlpacaReconcileStale": "trader|paper3",
+    }.items():
+        assert f'service=~"{loops}"' in by_name[name]["expr"], name
         assert "$labels.service" in by_name[name]["annotations"]["description"], name
     assert by_name["AlpacaUnprotectedPositions"]["labels"]["severity"] == "critical"
 
@@ -208,7 +211,7 @@ def _compose() -> dict[str, Any]:
     return services
 
 
-def test_only_the_three_loops_publish_a_port_and_only_on_the_hosts_loopback() -> None:
+def test_only_the_four_loops_publish_a_port_and_only_on_the_hosts_loopback() -> None:
     """/metrics has no password: it must be reachable from this PC only. 127.0.0.1 in the mapping is
     what keeps Docker from publishing it on every interface."""
     published = {
@@ -218,13 +221,14 @@ def test_only_the_three_loops_publish_a_port_and_only_on_the_hosts_loopback() ->
         "trader": ["127.0.0.1:9101:9100"],
         "observe": ["127.0.0.1:9102:9100"],
         "paper3": ["127.0.0.1:9103:9100"],
+        "fractional": ["127.0.0.1:9104:9100"],
     }
 
 
 def test_the_loops_serve_metrics_on_all_interfaces_inside_their_container() -> None:
     """The host cannot reach a container's 127.0.0.1, so inside it the server must listen on 0.0.0.0;
     the mapping above is what limits it to the host's loopback."""
-    for name in ("trader", "observe", "paper3"):
+    for name in ("trader", "observe", "paper3", "fractional"):
         env = _compose()[name]["environment"]
         assert str(env["METRICS_ENABLED"]).lower() == "true", name
         assert env["METRICS_HOST"] == "0.0.0.0", name
@@ -323,14 +327,15 @@ def test_trader_and_paper3_trade_the_same_list_because_they_share_one_verdict_pe
     assert presets["trader"] and presets["trader"] == presets["paper3"], presets
 
 
-def test_the_dashboard_shows_paper3s_account_and_its_safety_numbers() -> None:
+def test_the_dashboard_shows_the_accounts_and_their_safety_numbers() -> None:
     panels = [expr for where, expr, _legend in _expressions() if where.startswith("panel")]
     for name in ("alpaca_account_equity", "alpaca_active_positions", "alpaca_gross_exposure"):
         assert any(name + '{service="paper3"}' in expr for expr in panels), name
         assert any(name + '{service="trader"}' in expr for expr in panels), name
-    for name in (
-        "alpaca_unprotected_positions",
-        "alpaca_protection_check_timestamp_seconds",
-        "alpaca_reconcile_timestamp_seconds",
-    ):
-        assert any(name + '{service=~"trader|paper3"}' in expr for expr in panels), name
+        assert any(name + '{service="fractional"}' in expr for expr in panels), name
+    for name, loops in {
+        "alpaca_unprotected_positions": "trader|paper3|fractional",
+        "alpaca_protection_check_timestamp_seconds": "trader|paper3|fractional",
+        "alpaca_reconcile_timestamp_seconds": "trader|paper3",
+    }.items():
+        assert any(name + f'{{service=~"{loops}"}}' in expr for expr in panels), name

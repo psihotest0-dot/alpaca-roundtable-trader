@@ -15,6 +15,7 @@ import requests
 from alpaca.common.exceptions import APIError
 from alpaca.trading.enums import AccountStatus, OrderStatus
 from alpaca.trading.models import Clock, Order, Position, TradeAccount
+from prometheus_client import REGISTRY
 
 from tests.fixtures.bars import make_bars
 from tests.fixtures.fakes import FakeStockClient
@@ -22,6 +23,7 @@ from trading_system.data.alpaca_data import AlpacaData
 from trading_system.fractional.cycle import FractionalCycle
 from trading_system.fractional.plan import stop_price_for
 from trading_system.fractional.report import build, format_report
+from trading_system.observability import metrics
 from trading_system.runtime.schedule import expected_bar_start
 from trading_system.storage.repositories import AuditRepository
 from trading_system.strategy.config import RUNTIME_STRATEGY
@@ -1081,3 +1083,82 @@ def test_the_report_counts_the_entries_that_filled_in_part(
     text = format_report(build(AuditRepository(session_factory), NOW))
 
     assert "filled in part, the rest cancelled: 1;" in text
+
+
+# ------------------------------------------------------------------------------------- metrics
+
+
+def _metric(name: str) -> float:
+    return REGISTRY.get_sample_value(name) or 0.0
+
+
+def test_housekeeping_publishes_the_virtual_capital_and_the_check_of_the_stops(
+    make_cycle: Any,
+) -> None:
+    metrics.PROTECTION_CHECK_TIMESTAMP.set(0)
+    broker = SecondAccount()
+    broker.add_position("KO", "0.5", "60")
+    setup = make_cycle(broker=broker)
+    setup.cycle.baseline_equity(NOW)
+    broker.equity = "1000100"
+
+    setup.cycle.run_housekeeping(NOW)
+
+    assert _metric("alpaca_account_equity") == 600  # 500 + 100, not the million
+    assert _metric("alpaca_account_peak_equity") == 600
+    assert _metric("alpaca_active_positions") == 1
+    assert _metric("alpaca_gross_exposure") == pytest.approx(0.05)
+    assert _metric("alpaca_unprotected_positions") == 0  # it got its stop on this very tick
+    assert _metric("alpaca_protection_check_timestamp_seconds") > 0
+
+
+def test_the_highest_capital_outlives_a_restart(make_cycle: Any, session_factory: Any) -> None:
+    broker = SecondAccount()
+    setup = make_cycle(broker=broker)
+    setup.cycle.baseline_equity(NOW)
+    AuditRepository(session_factory).record("fractional_cycle", {"virtual_equity": "640"}, when=NOW)
+
+    setup.cycle.run_housekeeping(NOW)
+
+    assert _metric("alpaca_account_equity") == 500 and _metric("alpaca_account_peak_equity") == 640
+
+
+@pytest.mark.parametrize(("market_open", "count"), [(True, 1), (False, 0)])
+def test_a_position_that_stays_without_a_stop_is_published(
+    make_cycle: Any, market_open: bool, count: int
+) -> None:
+    """With the market closed a DAY stop may have to wait for the open; that is no alarm."""
+    broker = SecondAccount()
+    broker.market_open = market_open
+    broker.stop_error = REFUSED
+    broker.add_position("KO", "0.5", "60")
+    setup = make_cycle(broker=broker)
+
+    setup.cycle.run_housekeeping(NOW)
+
+    assert _metric("alpaca_unprotected_positions") == count
+
+
+def test_an_account_that_cannot_be_read_leaves_the_time_of_the_last_check(make_cycle: Any) -> None:
+    setup = make_cycle()
+    metrics.PROTECTION_CHECK_TIMESTAMP.set(123)
+
+    def down() -> None:
+        raise ConnectionError("down")
+
+    setup.broker.get_positions = down
+    setup.cycle.run_housekeeping(NOW)
+
+    assert _metric("alpaca_protection_check_timestamp_seconds") == 123
+
+
+def test_the_account_is_read_for_the_metrics_at_most_once_a_minute(make_cycle: Any) -> None:
+    setup = make_cycle()
+    asked: list[int] = []
+    account = setup.broker.get_account
+    setup.broker.get_account = lambda: asked.append(1) or account()
+
+    for _ in range(5):
+        setup.cycle.run_housekeeping(NOW)
+
+    assert len(asked) == 2  # the baseline of the trial, and one look

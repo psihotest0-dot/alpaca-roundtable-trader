@@ -54,6 +54,31 @@ def test_the_command_says_why_it_did_not_start(
     assert "live loop's key" in capsys.readouterr().out
 
 
+def test_the_running_loop_serves_its_metrics(
+    make_settings: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    settings = make_settings(
+        alpaca_api_key=SECOND_KEY,
+        fractional_forbidden_key_id=LIVE_KEY,
+        oracle_enabled=True,
+        oracle_provider="backend",
+        oracle_mode="active",
+        oracle_backend_token="t" * 32,
+        metrics_enabled=True,
+        metrics_port=9199,
+    )
+    served: list[tuple[int, str]] = []
+    monkeypatch.setattr(
+        "trading_system.observability.metrics.start_metrics_server",
+        lambda port, host: served.append((port, host)),
+    )
+    monkeypatch.setattr("trading_system.runtime.orchestrator.Runner.run", lambda self: None)
+
+    Orchestrator(settings).run_fractional(handle_signals=False)
+
+    assert served == [(9199, "127.0.0.1")]
+
+
 # --------------------------------------------------------------------------------------- report
 
 

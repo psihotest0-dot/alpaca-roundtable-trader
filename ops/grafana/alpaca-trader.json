@@ -77,7 +77,7 @@
         },
         "overrides": []
       },
-      "description": "UP = Prometheus reaches the bot's /metrics. :9101 is the trading loop (alpaca-trader), :9102 the Oracle observer (alpaca-trader-observe). DOWN: the container is stopped, Docker Desktop is not running, or METRICS_ENABLED is off.",
+      "description": "UP = Prometheus reaches the bot's /metrics. :9101 is the trading loop (alpaca-trader), :9102 the Oracle observer (alpaca-trader-observe), :9103 paper3, :9104 the fractional trial. DOWN: the container is stopped, Docker Desktop is not running, or METRICS_ENABLED is off.",
       "id": 2
     },
     {
@@ -169,7 +169,7 @@
       "title": "Positions without a stop",
       "targets": [
         {
-          "expr": "alpaca_unprotected_positions{service=~\"trader|paper3\"}",
+          "expr": "alpaca_unprotected_positions{service=~\"trader|paper3|fractional\"}",
           "legendFormat": "{{service}}",
           "refId": "A"
         }
@@ -199,7 +199,7 @@
         },
         "overrides": []
       },
-      "description": "Trading loop only. Anything above 0 halts new entries (alert AlpacaUnprotectedPositions). A 0 is only to be trusted while 'since the last protection check' below is small. One value for each trading loop: trader (dry-run) and paper3 (real paper orders).",
+      "description": "Trading loops only. Anything above 0 halts new entries (alert AlpacaUnprotectedPositions). A 0 is only to be trusted while 'since the last protection check' below is small. One value for each trading loop: trader (dry-run), paper3 and fractional (real paper orders).",
       "id": 5
     },
     {
@@ -232,7 +232,7 @@
       "title": "Since the last protection check",
       "targets": [
         {
-          "expr": "time() - alpaca_protection_check_timestamp_seconds{service=~\"trader|paper3\"}",
+          "expr": "time() - alpaca_protection_check_timestamp_seconds{service=~\"trader|paper3|fractional\"}",
           "legendFormat": "{{service}}",
           "refId": "A"
         }
@@ -266,7 +266,7 @@
         },
         "overrides": []
       },
-      "description": "Trading loop only. The check runs on every tick; a check that cannot read the broker does not count. Red above 15 minutes (alert AlpacaProtectionCheckStale). One value for each trading loop: trader (dry-run) and paper3 (real paper orders).",
+      "description": "Trading loop only. The check runs on every tick; a check that cannot read the broker does not count. Red above 15 minutes (alert AlpacaProtectionCheckStale). One value for each trading loop: trader (dry-run), paper3 and fractional (real paper orders).",
       "id": 7
     },
     {
@@ -712,11 +712,97 @@
     },
     {
       "type": "row",
-      "title": "Strategy candidates (observer, forward in time, no orders)",
+      "title": "Account (fractional trial, real paper orders, virtual capital)",
       "collapsed": false,
       "gridPos": {
         "x": 0,
         "y": 45,
+        "w": 24,
+        "h": 1
+      },
+      "panels": [],
+      "id": 29
+    },
+    {
+      "type": "timeseries",
+      "title": "Equity",
+      "targets": [
+        {
+          "expr": "alpaca_account_equity{service=\"fractional\"}",
+          "legendFormat": "equity",
+          "refId": "A"
+        }
+      ],
+      "gridPos": {
+        "x": 0,
+        "y": 46,
+        "w": 8,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "currencyUSD"
+        },
+        "overrides": []
+      },
+      "description": "The VIRTUAL capital of the fractional trial: 500 dollars moved by what the second paper account makes or loses (the account itself holds a million). Read once a minute.",
+      "id": 30
+    },
+    {
+      "type": "timeseries",
+      "title": "Open positions",
+      "targets": [
+        {
+          "expr": "alpaca_active_positions{service=\"fractional\"}",
+          "legendFormat": "positions",
+          "refId": "A"
+        }
+      ],
+      "gridPos": {
+        "x": 8,
+        "y": 46,
+        "w": 8,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": []
+      },
+      "description": "The fractional trial's open positions (at most 10), each with a DAY stop that the loop renews.",
+      "id": 31
+    },
+    {
+      "type": "timeseries",
+      "title": "Gross exposure",
+      "targets": [
+        {
+          "expr": "alpaca_gross_exposure{service=\"fractional\"}",
+          "legendFormat": "exposure",
+          "refId": "A"
+        }
+      ],
+      "gridPos": {
+        "x": 16,
+        "y": 46,
+        "w": 8,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit"
+        },
+        "overrides": []
+      },
+      "description": "The trial's gross exposure as a share of its virtual capital. New entries keep it under 0.40; a rise in price after them may lift it above.",
+      "id": 32
+    },
+    {
+      "type": "row",
+      "title": "Strategy candidates (observer, forward in time, no orders)",
+      "collapsed": false,
+      "gridPos": {
+        "x": 0,
+        "y": 54,
         "w": 24,
         "h": 1
       },
@@ -735,7 +821,7 @@
       ],
       "gridPos": {
         "x": 0,
-        "y": 46,
+        "y": 55,
         "w": 16,
         "h": 8
       },
@@ -758,7 +844,7 @@
       ],
       "gridPos": {
         "x": 16,
-        "y": 46,
+        "y": 55,
         "w": 8,
         "h": 4
       },
