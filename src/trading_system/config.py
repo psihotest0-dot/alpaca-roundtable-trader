@@ -36,6 +36,11 @@ class Settings(BaseSettings):
     # (owner, 2026-11-21, 8f64e6b): paper3 trades the same stocks as trader and shares its verdicts on
     # purpose. A caller that sets it gets questions of its own; the bot's own records keep the plain id.
     oracle_signal_id_suffix: str = ""
+    # The name this program gives the backend, in a header of every question and every ping: the four
+    # containers that ask share one token, and the backend's journal and its page of the state could not
+    # tell them apart (2026-12-27). Not a part of the question: the model never sees it and the backend's
+    # cache does not go by it. Empty: no header.
+    oracle_caller_name: str = ""
 
     # The level of the log (DEBUG, INFO, WARNING, ERROR, CRITICAL); read by cli.main.
     log_level: str = "INFO"
@@ -165,6 +170,16 @@ class Settings(BaseSettings):
             raise ValueError(
                 "ORACLE_SIGNAL_ID_SUFFIX must be at most 16 letters, digits, - or _ (the backend "
                 "takes nothing else in a signal_id)"
+            )
+        return v
+
+    @field_validator("oracle_caller_name")
+    @classmethod
+    def check_oracle_caller_name(cls, v: str) -> str:
+        """What the backend takes for a name; it leaves any other out without a word."""
+        if v and not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,31}", v):
+            raise ValueError(
+                "ORACLE_CALLER_NAME must be at most 32 small letters, digits or - (not first)"
             )
         return v
 

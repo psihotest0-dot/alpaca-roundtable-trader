@@ -156,6 +156,18 @@ def test_a_signal_id_suffix_the_backend_would_refuse_is_refused_at_start(suffix)
         _oracle_settings(oracle_signal_id_suffix=suffix)
 
 
+def test_the_caller_name_is_empty_by_default_and_takes_what_the_backend_takes():
+    assert _oracle_settings().oracle_caller_name == ""
+    assert _oracle_settings(oracle_caller_name="paper3").oracle_caller_name == "paper3"
+    assert _oracle_settings(oracle_caller_name="a" * 32).oracle_caller_name == "a" * 32
+
+
+@pytest.mark.parametrize("name", ["Paper3", "paper 3", "-paper3", "пейпър", "a" * 33, "paper3\n"])
+def test_a_caller_name_the_backend_would_leave_out_is_refused_at_start(name):
+    with pytest.raises(ValidationError, match="ORACLE_CALLER_NAME"):
+        _oracle_settings(oracle_caller_name=name)
+
+
 def test_the_oracle_token_never_shows_in_a_repr():
     token = "T" * 40
     s = _oracle_settings(oracle_backend_token=token)

@@ -496,6 +496,22 @@ def test_ping_says_what_is_wrong(reply: Reply, kind: str) -> None:
     assert not result.ok and result.kind == kind and result.detail
 
 
+def test_the_program_says_its_name_in_a_header_and_nowhere_else() -> None:
+    with FakeOracleBackend(
+        answer("APPROVE"), Reply(200, {"status": "ok"}), answer("VETO")
+    ) as backend:
+        named = _oracle(backend, caller_name="paper3")
+        named.evaluate(_request())
+        named.ping()
+        _oracle(backend).evaluate(_request())
+
+    question, ping, unnamed = backend.received
+    assert question.caller == ping.caller == "paper3"
+    assert unnamed.caller is None
+    # The backend's prompt_version is a period of the registered evaluation: the body must be the same.
+    assert question.raw == unnamed.raw
+
+
 def test_ping_without_a_token_or_without_a_server_does_not_raise() -> None:
     with FakeOracleBackend() as backend:
         url = backend.url
@@ -531,6 +547,7 @@ def test_the_oracle_is_built_from_the_settings() -> None:
         oracle_backend_token=GOOD_TOKEN,
         oracle_timeout_seconds=7,
         oracle_signal_id_suffix="-paper3",
+        oracle_caller_name="paper3",
     )
 
     oracle = BackendOracle.from_settings(settings)
@@ -541,6 +558,7 @@ def test_the_oracle_is_built_from_the_settings() -> None:
         7,
         "-paper3",
     )
+    assert oracle.caller_name == "paper3"
     assert oracle.name == "backend"
 
 

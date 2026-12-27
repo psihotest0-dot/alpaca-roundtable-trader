@@ -42,6 +42,7 @@ MAX_REPLY_BYTES = 64 * 1024  # a reply is a few hundred bytes; more than this is
 CONNECT_TIMEOUT_SECONDS = 3.0
 PING_TIMEOUT_SECONDS = 5.0
 FAILURE_COOLDOWN_SECONDS = 30.0
+CALLER_HEADER = "X-Oracle-Caller"  # which of the bot's programs calls (ORACLE_CALLER_NAME)
 
 # Why there was no answer (OracleDecision.error_kind, and the `kind` of oracle_answers_total).
 UNAVAILABLE = "unavailable"  # not reachable, or the model behind it did not answer (500, 502)
@@ -119,6 +120,7 @@ class BackendOracle:
         mode: str = "shadow",
         timeout_seconds: float = 10.0,
         signal_id_suffix: str = "",
+        caller_name: str = "",
         session: Optional[requests.Session] = None,
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
@@ -130,6 +132,9 @@ class BackendOracle:
         # sets it: paper3 shares trader's on purpose). The decisions this class returns keep the plain
         # id, which is the key of the bot's own tables.
         self.signal_id_suffix = signal_id_suffix
+        # For the backend's journal and its page of the state; it changes neither the question nor what
+        # the backend answers.
+        self.caller_name = caller_name
         self._token = token
         self._clock = clock
         self._session = session if session is not None else requests.Session()
@@ -145,6 +150,7 @@ class BackendOracle:
             mode=settings.oracle_mode,
             timeout_seconds=float(settings.oracle_timeout_seconds),
             signal_id_suffix=settings.oracle_signal_id_suffix,
+            caller_name=settings.oracle_caller_name,
         )
 
     # ------------------------------------------------------------------ the question
@@ -227,6 +233,8 @@ class BackendOracle:
         """One HTTP call: the status and at most MAX_REPLY_BYTES of the reply. No redirect is
         followed (the token must not go anywhere the address did not name)."""
         headers = {"Authorization": f"Bearer {self._token}", "Accept": "application/json"}
+        if self.caller_name:
+            headers[CALLER_HEADER] = self.caller_name
         if body is not None:
             headers["Content-Type"] = "application/json"
         response = self._session.request(

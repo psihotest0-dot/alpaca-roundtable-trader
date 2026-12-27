@@ -217,3 +217,7 @@ Task 2.2, the Oracle provider (the owner's brief of 2026-11-05 evening, in full 
 - **The peak is kept as a ratio to the entry price, not as a price:** after a split Alpaca changes the entry price of the position, and a peak in old dollars would put the stop above the market and sell.
 - **A stop refused because the price is already through it is sold at once when the market is open** (the document always said so; the code waited five minutes before trying again). It never happened in the first run.
 - **The four minutes before a HOLD is asked about again count from the question, not from the start of the pass:** a fractional pass downloads for about a minute, and a question three minutes after the last one gets the backend's cached answer.
+
+## Decisions of 2026-12-27
+
+- **Every program that asks the Oracle says its name (owner: "start with the first analysis and the fixes").** Four containers share one token, so the backend's journal had only the mode of a question: 14 of the 17 active signals since 2026-12-24 were `fractional`'s and nobody could see it, and a container that stopped hid behind the others, because its page of the state watched for any call. The name goes in the header `X-Oracle-Caller` (`ORACLE_CALLER_NAME`), outside the body: what the model is asked, the `prompt_version`, the cache by `signal_id` and the sample of `judge-oracle` are as they were. The backend leaves one light journal row per signal, mode **and caller**, so from now on a signal asked by `paper3` and by `fractional` has a row of each.

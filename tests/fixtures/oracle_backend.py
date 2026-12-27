@@ -57,6 +57,7 @@ class Received:
     authorization: Optional[str]
     content_type: Optional[str]
     raw: bytes
+    caller: Optional[str] = None  # the X-Oracle-Caller header
 
     @property
     def json(self) -> Any:
@@ -84,6 +85,7 @@ class FakeOracleBackend:
                         self.headers.get("Authorization"),
                         self.headers.get("Content-Type"),
                         raw,
+                        self.headers.get("X-Oracle-Caller"),
                     )
                 )
                 reply = outer._next()

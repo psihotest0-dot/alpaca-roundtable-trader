@@ -272,6 +272,24 @@ def test_who_reaches_the_oracle_and_only_paper3_and_fractional_obey_it() -> None
         assert "ORACLE_SIGNAL_ID_SUFFIX" not in services[name]["environment"], name
 
 
+def test_each_program_that_asks_the_oracle_has_a_name_of_its_own() -> None:
+    """They share one token: without the names the backend's journal cannot tell whose question a row is,
+    and one of them that stopped hides behind the others (2026-12-27). They are the `service` labels of
+    Prometheus, so that one name means one program everywhere."""
+    services = _compose()
+    names = {
+        name: service["environment"]["ORACLE_CALLER_NAME"]
+        for name, service in services.items()
+        if "ORACLE_CALLER_NAME" in service.get("environment", {})
+    }
+    assert names == {
+        "trader": "trader",
+        "observe": "observer",
+        "paper3": "paper3",
+        "fractional": "fractional",
+    }
+
+
 def test_the_second_fractional_run_has_ten_places_and_the_ceiling_its_report_judges_by() -> None:
     """Ten places of 4 % need a ceiling of 40 %; with the old 20 % the sixth would never be bought. The
     report's ceiling is written in the code, so that a change here alone cannot move the criterion."""
