@@ -189,3 +189,22 @@ def test_log_level_is_read_in_any_case_and_an_unknown_one_is_refused():
     )
     with pytest.raises(ValidationError, match="LOG_LEVEL must be one of"):
         Settings(alpaca_api_key="k", alpaca_secret_key="s", log_level="LOUD")
+
+
+@pytest.mark.parametrize("days", [0, 40, 400])
+def test_the_days_of_bars_to_keep(days):
+    settings = Settings(alpaca_api_key="k", alpaca_secret_key="s", live_bars_keep_days=days)
+    assert settings.live_bars_keep_days == days
+
+
+@pytest.mark.parametrize(
+    "limits",
+    [
+        {"live_bars_keep_days": 39},
+        {"live_bars_keep_days": 90, "htf_lookback_days": 90},
+        {"live_bars_keep_days": -1},
+    ],
+)
+def test_bars_the_loop_still_reads_cannot_be_deleted(limits):
+    with pytest.raises(ValidationError, match="(?i)live_bars_keep_days"):
+        Settings(alpaca_api_key="k", alpaca_secret_key="s", **limits)

@@ -84,6 +84,8 @@ services:
       WATCHLIST_PRESET: paper3_portfolio
       # 2026-11-20 (owner): journal the state of the world at every signal (docs/strategy-research-plan.md, section 16).
       SIGNAL_CONTEXT_ENABLED: "true"
+      # Bars older than this go from trading.db; well past the 180 days the data service keeps for the backtest.
+      LIVE_BARS_KEEP_DAYS: "400"
       FINNHUB_API_KEY: ${FINNHUB_API_KEY:-}  # the earnings dates in that record; empty: Nasdaq's page
     # /metrics for the Go backend's Prometheus (job alpaca-trader, scraped as host.docker.internal:9101).
     # Published on the PC's loopback only: the page has no password.
@@ -307,6 +309,7 @@ services:
       DATABASE_URL: sqlite:///./var/paper3.db
       # Its own log file: until 2026-12-27 it wrote into the trader's, and the two rotated it under each other.
       LOG_FILE: var/alpaca_trading_paper3.log
+      LIVE_BARS_KEEP_DAYS: "90"  # paper3.db holds the bars for this loop alone, and it reads 30 days
       HEARTBEAT_PATH: ./var/paper3_heartbeat.json
       MAX_OPEN_POSITIONS: "20"
       MAX_GROSS_EXPOSURE_PCT: "0.80"

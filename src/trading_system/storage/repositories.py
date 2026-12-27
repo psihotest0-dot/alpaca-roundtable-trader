@@ -454,6 +454,18 @@ class MarketBarRepository:
             for symbol, part in frame.groupby("symbol")
         }
 
+    def delete_before(self, moment: datetime) -> int:
+        """Deletes the bars of every symbol and timeframe that start before `moment`; returns how many.
+        Only for a store that is a cache of the live loop (data/live_bars.py): the bars of the
+        observation store are what the registered experiments are judged on."""
+        with self._session_factory.begin() as session:
+            done = session.execute(
+                delete(MarketBarModel).where(
+                    MarketBarModel.bar_start < _utc(moment)  # type: ignore[arg-type]
+                )
+            )
+            return int(cast(Any, done).rowcount)
+
     def span(self, symbol: str, timeframe: str) -> Optional[tuple[datetime, datetime]]:
         """The first and the last stored bar start, or None if nothing is stored."""
         first: Optional[datetime]

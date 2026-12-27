@@ -386,6 +386,7 @@ def test_the_backend_columns_go_away_on_downgrade_without_losing_the_rows(
 
 
 PROMPT_VERSION = "c9d4e2a7f815"
+AUDIT_INDEX = "d2b8f6c1a934"
 
 
 def test_the_backends_prompt_label_is_added_and_older_answers_have_none(
@@ -459,3 +460,32 @@ def test_the_db_url_x_argument_builds_another_database_and_leaves_the_ini_one_al
 
     assert "broker_orders" in inspect(create_engine(other_url)).get_table_names()
     assert inspect(ini_engine).get_table_names() == []
+
+
+def test_the_journal_is_read_through_its_index(db: tuple[Any, Config]) -> None:
+    """The index comes with its revision, serves the query of AuditRepository.events, and goes away
+    on downgrade without the rows."""
+    engine, cfg = db
+    command.upgrade(cfg, PROMPT_VERSION)
+    with engine.begin() as conn:
+        conn.execute(
+            text(
+                "INSERT INTO audit_events (event_type, details, timestamp) "
+                "VALUES ('x', '{}', '2026-12-01 10:00:00')"
+            )
+        )
+    query = text(
+        "EXPLAIN QUERY PLAN SELECT * FROM audit_events WHERE event_type = 'x' "
+        "AND timestamp >= '2026-12-01' AND timestamp < '2026-12-02' ORDER BY id"
+    )
+
+    command.upgrade(cfg, AUDIT_INDEX)
+    engine.dispose()  # an EXPLAIN on a connection opened before the change still sees the old schema
+    with engine.connect() as conn:
+        plan = " ".join(str(row[3]) for row in conn.execute(query))
+    assert "ix_audit_events_type_time (event_type=? AND timestamp>? AND timestamp<?)" in plan
+
+    command.downgrade(cfg, PROMPT_VERSION)
+    with engine.connect() as conn:
+        assert conn.execute(text("SELECT COUNT(*) FROM audit_events")).scalar() == 1
+        assert not list(conn.execute(text("PRAGMA index_list(audit_events)")))

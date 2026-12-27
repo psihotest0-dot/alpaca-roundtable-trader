@@ -303,6 +303,21 @@ def test_the_two_active_loops_keep_databases_of_their_own_and_all_three_are_arch
         assert archive in services["backup"]["command"][-1], name
 
 
+def test_only_the_bars_nobody_needs_any_more_are_deleted() -> None:
+    """trading.db also holds what the data service keeps for the backtest, and the observer's store
+    is what the registered experiments are judged on."""
+    services = _compose()
+    kept = {
+        name: int(service["environment"]["LIVE_BARS_KEEP_DAYS"])
+        for name, service in services.items()
+        if "LIVE_BARS_KEEP_DAYS" in service.get("environment", {})
+    }
+    assert kept == {"trader": 400, "paper3": 90}
+    command = " ".join(services["data"]["command"])
+    for_the_backtest = int(re.search(r"fetch-history --days (\d+)", command).group(1))
+    assert kept["trader"] > for_the_backtest + 30
+
+
 def test_the_loops_that_record_the_signal_context_and_only_they_get_the_earnings_key() -> None:
     services = _compose()
     environments = {name: service.get("environment", {}) for name, service in services.items()}

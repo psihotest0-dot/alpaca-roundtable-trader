@@ -72,6 +72,10 @@ class Settings(BaseSettings):
     # The live loop reads its bars from the candle store of its own database, brought up to date at
     # every pass (data/live_bars.py, 2026-12-17); false: the whole window is downloaded every pass.
     live_bars_from_store: bool = True
+    # How many days of bars that store keeps: once a day the live loop deletes the older ones. 0 keeps
+    # everything. The observation store (observe.db) is never pruned: the registered experiments are
+    # judged on its bars.
+    live_bars_keep_days: int = Field(0, ge=0)
 
     position_size_pct: float = Field(0.04, ge=0.0, le=1.0)
     max_open_positions: int = Field(5, gt=0)
@@ -197,6 +201,14 @@ class Settings(BaseSettings):
             raise ValueError(
                 f"FRACTIONAL_MAX_ORDER_USD ({self.fractional_max_order_usd}) is larger than "
                 f"FRACTIONAL_BUDGET_USD ({self.fractional_budget_usd})"
+            )
+        # A bar deleted inside the window (or in the overlap an update looks at again) would be
+        # downloaded and deleted again every day.
+        needed = max(self.lookback_days, self.htf_lookback_days) + 10
+        if 0 < self.live_bars_keep_days < needed:
+            raise ValueError(
+                f"LIVE_BARS_KEEP_DAYS ({self.live_bars_keep_days}) is too short: the loop reads "
+                f"back {needed - 10} days, so keep at least {needed}, or 0 for everything"
             )
         # Not read yet: the 15-minute and 1-hour bars are fixed in the data layer. Another value
         # would be accepted and silently ignored, which is worse than refusing it.

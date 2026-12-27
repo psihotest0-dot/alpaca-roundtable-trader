@@ -16,15 +16,16 @@ A failed update is a failed pass (retried, as a failed download was): stale bars
 
 **What differs from a download.** A correction Alpaca makes to a bar older than the overlap, without
 a price change in the oldest shared bars, is not seen. Bars older than the window stay stored (the
-backtest reads them in `trading.db`, where the `data` service keeps 180 days of the watchlist).
+backtest reads them in `trading.db`, where the `data` service keeps 180 days of the watchlist) until
+they are LIVE_BARS_KEEP_DAYS old; 0 keeps them for good.
 `LIVE_BARS_FROM_STORE=false` brings back the download of the whole window, with no new image.
 """
 
 import logging
 import time
 from collections.abc import Callable
-from datetime import datetime, timedelta
-from typing import Any, Sequence
+from datetime import date, datetime, timedelta
+from typing import Any, Optional, Sequence
 
 import pandas as pd
 
@@ -44,10 +45,13 @@ class StoredBars:
         data: AlpacaData,
         store: MarketBarRepository,
         updater: Callable[..., Any] = update_history,
+        keep_days: int = 0,
     ) -> None:
         self.data = data
         self.store = store
         self._updater = updater
+        self._keep_days = keep_days  # 0: nothing is deleted
+        self._pruned_on: Optional[date] = None
 
     def load_universe(
         self,
@@ -88,4 +92,19 @@ class StoredBars:
             time.perf_counter() - updated,
             len(symbols),
         )
+        self._prune(now)
         return self.data.assemble(symbols, stored["15m"], stored["1h"], now)
+
+    def _prune(self, now: datetime) -> None:
+        """Once a day, the bars older than `keep_days` go. A failure costs nothing but room: it is
+        logged and tried again the next day, and the pass goes on."""
+        if self._keep_days <= 0 or self._pruned_on == now.date():
+            return
+        self._pruned_on = now.date()
+        try:
+            gone = self.store.delete_before(now - timedelta(days=self._keep_days))
+        except Exception as exc:
+            logger.warning("The old bars were not deleted: %s", type(exc).__name__)
+            return
+        if gone:
+            logger.info("%d stored bars older than %d days deleted.", gone, self._keep_days)

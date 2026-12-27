@@ -1,5 +1,16 @@
 from datetime import datetime, timezone
-from sqlalchemy import Column, Integer, String, Float, Boolean, DateTime, Numeric, Enum, ForeignKey
+from sqlalchemy import (
+    Boolean,
+    Column,
+    DateTime,
+    Enum,
+    Float,
+    ForeignKey,
+    Index,
+    Integer,
+    Numeric,
+    String,
+)
 from sqlalchemy.orm import DeclarativeBase
 
 from ..domain.enums import SignalDirection, OrderSide, OrderType, OrderStatus, OracleVerdict
@@ -152,6 +163,9 @@ class AuditEventModel(Base):
     timestamp = Column(
         DateTime(timezone=True), nullable=False, default=lambda: datetime.now(timezone.utc)
     )
+
+    # Every reader asks for the events of one type in a stretch of time; the journal only grows.
+    __table_args__ = (Index("ix_audit_events_type_time", "event_type", "timestamp"),)
 
 
 class ReconciliationCheckpointModel(Base):

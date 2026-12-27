@@ -86,7 +86,11 @@ class Orchestrator:
         from trading_system.data.live_bars import StoredBars
         from trading_system.storage.repositories import MarketBarRepository
 
-        return StoredBars(data, MarketBarRepository(self.session_factory))
+        return StoredBars(
+            data,
+            MarketBarRepository(self.session_factory),
+            keep_days=self.settings.live_bars_keep_days,
+        )
 
     def _context_recorder(self, source: str) -> Any:
         """The recorder of the state of the world at each signal (plan section 16.1), or None when

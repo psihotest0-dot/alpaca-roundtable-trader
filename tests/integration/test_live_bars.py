@@ -161,3 +161,60 @@ def test_a_failed_update_is_a_pass_to_try_again(run_cycle: Any) -> None:
 
     assert run.report.skipped == "market data unavailable"
     assert run.report.retry_later
+
+
+def test_the_old_bars_go_once_a_day_and_the_frames_stay_the_same(
+    make_data: Any, store: Any, caplog: pytest.LogCaptureFixture
+) -> None:
+    data = make_data(client(days=60))
+    StoredBars(data, store).load_universe(SYMBOLS, NOW, 60, 60)  # 60 days stored
+    deletions: list[datetime] = []
+    delete_before = store.delete_before
+    store.delete_before = lambda moment: deletions.append(moment) or delete_before(moment)
+    bars = StoredBars(data, store, keep_days=45)
+
+    with caplog.at_level("INFO", logger="trading_system.data.live_bars"):
+        got = bars.load_universe(SYMBOLS, NOW, 30, 30)
+        bars.load_universe(SYMBOLS, NOW + timedelta(minutes=15), 30, 30)
+
+    assert_same(got, data.load_universe(SYMBOLS, NOW, 30, 30))
+    assert deletions == [NOW - timedelta(days=45)]
+    for timeframe in ("15m", "1h"):
+        first, last = store.span("AAPL", timeframe)
+        assert NOW - timedelta(days=45) <= first < NOW - timedelta(days=44)
+        assert last > NOW - timedelta(hours=3)
+    assert "older than 45 days deleted" in caplog.text
+
+    bars.load_universe(SYMBOLS, NOW + timedelta(days=1), 30, 30)
+    assert len(deletions) == 2
+
+
+def test_nothing_is_deleted_unless_asked(make_data: Any, store: Any) -> None:
+    data = make_data(client(days=60))
+    bars = StoredBars(data, store)
+    bars.load_universe(SYMBOLS, NOW, 60, 60)
+
+    bars.load_universe(SYMBOLS, NOW, 30, 30)
+
+    assert store.span("AAPL", "15m")[0] < NOW - timedelta(days=59)
+
+
+def test_a_deletion_that_fails_does_not_cost_the_pass(
+    make_data: Any, store: Any, caplog: pytest.LogCaptureFixture
+) -> None:
+    def locked(_moment: datetime) -> int:
+        raise OSError("database is locked")
+
+    data = make_data(client())
+    store.delete_before = locked
+
+    got = StoredBars(data, store, keep_days=45).load_universe(SYMBOLS, NOW, 30, 30)
+
+    assert_same(got, data.load_universe(SYMBOLS, NOW, 30, 30))
+    assert "The old bars were not deleted: OSError" in caplog.text
+
+
+def test_the_setting_reaches_the_store(make_settings: Any) -> None:
+    kept = Orchestrator(make_settings(live_bars_keep_days=90))._stored_bars(object())
+
+    assert kept._keep_days == 90
