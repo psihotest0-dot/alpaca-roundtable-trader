@@ -111,6 +111,56 @@ def test_an_approved_signal_is_bought_and_its_stop_placed(ask: Any, session_fact
         assert row.signal_id == entry["signal_id"] and row.reasoning == "scripted APPROVE"
 
 
+class SlowOracle(ScriptedOracle):
+    """Approves, and while it thinks `meanwhile` happens."""
+
+    def __init__(self, meanwhile: Any) -> None:
+        super().__init__(APPROVE)
+        self.meanwhile = meanwhile
+
+    def evaluate(self, request: Any) -> OracleDecision:
+        self.meanwhile()
+        return super().evaluate(request)
+
+
+def test_the_entry_is_planned_on_the_price_after_the_answer(ask: Any, session_factory: Any) -> None:
+    setup = ask(SlowOracle(lambda: _move_price(setup, 1.004)))
+    asked_at = float(setup.cycle.data.client._live_prices["MSFT"])
+
+    assert _entries(setup).submitted == 1
+
+    (request,) = setup.broker.requests
+    assert request.limit_price == pytest.approx(asked_at * 1.004 * 1.001, abs=0.011)
+    (entry,) = _events(session_factory, "fractional_entry")
+    assert float(entry["live_price"]) == pytest.approx(asked_at * 1.004)
+
+
+@pytest.mark.parametrize("trouble", ["old", "unreadable", "far"])
+def test_an_approved_signal_without_a_usable_price_waits_and_is_not_asked_about_again(
+    ask: Any, trouble: str
+) -> None:
+    def meanwhile() -> None:
+        client = setup.cycle.data.client
+        if trouble == "old":
+            client._live_age = timedelta(minutes=10)
+        elif trouble == "unreadable":
+            client._live_error = RuntimeError("no network")
+        else:
+            _move_price(setup, 1.2)
+
+    oracle = SlowOracle(meanwhile)
+    setup = ask(oracle)
+    report = _first_pass(setup)
+    assert (report.submitted, report.held, report.errors) == (0, 1, 0)
+    assert setup.broker.requests == []
+
+    client = setup.cycle.data.client
+    client._live_age, client._live_error = timedelta(0), None
+    _move_price(setup, 1.001)
+    assert setup.cycle.revisit_held(NOW + timedelta(minutes=1)) == 1
+    assert len(oracle.requests) == 1 and len(setup.broker.requests) == 1
+
+
 def test_a_veto_ends_the_signal(ask: Any) -> None:
     oracle = ScriptedOracle(VETO)
     setup = ask(oracle)

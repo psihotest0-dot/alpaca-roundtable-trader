@@ -377,6 +377,42 @@ def test_a_signal_becomes_one_fractional_day_limit_order_sized_on_the_virtual_ca
     assert entry["symbol"] == "MSFT" and entry["virtual_equity"] == "500.0"
 
 
+@pytest.mark.parametrize("its_limit", [10.0, 50.0, 2000.0])
+def test_an_open_buy_of_another_stock_does_not_move_the_price_the_entry_is_planned_on(
+    make_cycle: Any, its_limit: float
+) -> None:
+    """Until 2026-12-27 the loop over the open buys overwrote the price of the stock being sized: its
+    limit and its quantity came out for the price of the other one."""
+    alone = make_cycle()
+    _entries(alone)
+    (expected,) = alone.broker.requests
+    broker = SecondAccount()
+    other = broker.add_entry("KO", timedelta(minutes=1))  # 0.1 of a share
+    broker.orders[other.id] = other.model_copy(update={"limit_price": str(its_limit)})
+    setup = make_cycle(broker=broker, max_gross_exposure_pct=1.0)
+
+    assert _entries(setup).submitted == 1
+
+    (request,) = broker.requests
+    assert (request.limit_price, request.qty) == (expected.limit_price, expected.qty)
+
+
+def test_an_open_buy_of_another_stock_still_takes_its_room(
+    make_cycle: Any, session_factory: Any
+) -> None:
+    broker = SecondAccount()
+    other = broker.add_entry("KO", timedelta(minutes=1))
+    # 0.1 x 950 dollars = 95 of the 100 the 20 % ceiling leaves of 500
+    broker.orders[other.id] = other.model_copy(update={"limit_price": "950"})
+    setup = make_cycle(broker=broker)
+
+    _entries(setup)
+
+    entries = _events(session_factory, "fractional_entry")
+    assert all(Decimal(e["gross_after_pct"]) <= Decimal("0.2") for e in entries)
+    assert sum(Decimal(e["notional"]) for e in entries) <= Decimal("5")
+
+
 def test_an_entry_alpaca_rejects_at_once_is_journalled_and_not_counted(
     make_cycle: Any, session_factory: Any
 ) -> None:

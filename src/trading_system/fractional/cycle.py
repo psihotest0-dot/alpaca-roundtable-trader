@@ -373,14 +373,7 @@ class FractionalCycle:
 
         reference = Decimal(str(bars_15m[symbol].iloc[-1]["close"]))
         try:
-            live = self._live_price(symbol)
-            price = check_live_price(
-                live,
-                reference_close=reference,
-                now=datetime.now(timezone.utc),
-                max_age_seconds=self.settings.live_price_max_age_seconds,
-                max_deviation_pct=Decimal(str(self.settings.live_price_max_deviation_pct)),
-            )
+            price = self._usable_price(symbol, reference)
         except UnusableLivePrice as e:
             if self.question is None:
                 return refuse(f"no usable live price: {e}")
@@ -419,9 +412,17 @@ class FractionalCycle:
                     return Outcome.DROPPED
                 if answer.verdict is not OracleVerdict.APPROVE or answer.failed:
                     return Outcome.HELD
-                # The model takes seconds: the signal and the account are looked at again.
+                # The model takes seconds: the signal, the price and the account are looked at again.
                 if signal.expires_at is not None and signal.expires_at < self._clock():
                     return refuse("the signal expired while the Oracle was asked")
+                asked_at_price = price
+                try:
+                    price = self._usable_price(symbol, reference)
+                except UnusableLivePrice as e:
+                    # The APPROVE is on record: the next tick gets it from there, without a new question.
+                    logger.warning(f"{symbol} is approved, but has no usable price now: {e}")
+                    return Outcome.HELD
+                logger.info(f"{symbol}: {asked_at_price} when the Oracle was asked, {price} now.")
                 sized, equity, open_gross, positions, account = self._size(symbol, price, now)
         except HardCapExceeded:
             raise
@@ -478,6 +479,16 @@ class FractionalCycle:
             return Outcome.DROPPED
         return Outcome.ORDERED
 
+    def _usable_price(self, symbol: str, reference: Decimal) -> Decimal:
+        """The last trade if an entry can be planned around it, or `UnusableLivePrice`."""
+        return check_live_price(
+            self._live_price(symbol),
+            reference_close=reference,
+            now=datetime.now(timezone.utc),
+            max_age_seconds=self.settings.live_price_max_age_seconds,
+            max_deviation_pct=Decimal(str(self.settings.live_price_max_deviation_pct)),
+        )
+
     def _live_price(self, symbol: str) -> Any:
         """The last trade. When signals can wait, a price that cannot be read is one that is not there
         yet (`check_live_price` says so); without an Oracle it is an error of the pass, as it was."""
@@ -523,10 +534,12 @@ class FractionalCycle:
             Decimal(0),
         )
         for o in pending:
-            price = _decimal(o.limit_price, "limit price")
+            # Not `price`: until 2026-12-27 this loop overwrote the price of the stock being sized, so an
+            # entry was planned around the limit of ANOTHER stock whenever one was still open.
+            its_limit = _decimal(o.limit_price, "limit price")
             quantity = _decimal(o.qty, "quantity")
-            open_gross += price * quantity
-            open_risk += price * stop_pct * quantity
+            open_gross += its_limit * quantity
+            open_risk += its_limit * stop_pct * quantity
 
         equity = self._virtual_equity(account, now)
         sized = size_entry(

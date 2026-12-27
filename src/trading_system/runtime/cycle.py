@@ -426,25 +426,9 @@ class TradingCycle:
         # The entry is planned around the last trade. The bar close is up to 15 minutes old
         # and only serves as the yardstick for a bad print.
         bar_close = Decimal(str(bars_15m[signal.symbol].iloc[-1]["close"]))
-        try:
-            live = self.data.fetch_latest_prices([signal.symbol]).get(signal.symbol)
-        except Exception as e:
-            logger.error(f"Could not fetch a live price for {signal.symbol}: {e}")
-            live = None
-        try:
-            price = check_live_price(
-                live,
-                reference_close=bar_close,
-                now=datetime.now(timezone.utc),
-                max_age_seconds=self.settings.live_price_max_age_seconds,
-                max_deviation_pct=Decimal(str(self.settings.live_price_max_deviation_pct)),
-            )
-        except UnusableLivePrice as e:
-            # Not final: a quiet symbol prints again in a minute. The signal is tried on the
-            # next tick and lapses with its own expiry if the price never becomes usable.
-            logger.warning(f"No entry for {signal.symbol} yet: {e}")
+        price = self._usable_price(signal.symbol, bar_close)
+        if price is None:
             return Outcome.HELD
-        logger.info(f"Live price for {signal.symbol}: {price} (last bar close {bar_close})")
 
         if self.oracle:
             away_pct = _away_pct(price, bar_close)
@@ -477,6 +461,12 @@ class TradingCycle:
                 if not answer.failed:  # no answer is not a HOLD of the model: ask on the next tick
                     self._model_holds[signal.signal_id or ""] = ModelHold(now, away_pct)
                 return Outcome.HELD
+            # The model may have taken ten seconds, and the entry limit sits a tenth of a percent above
+            # this price: it is read again. If there is none now, the signal waits like any other; its
+            # APPROVE is on record and is not asked for again.
+            price = self._usable_price(signal.symbol, bar_close)
+            if price is None:
+                return Outcome.HELD
 
         logger.info("Evaluating risk...")
         account, positions, active_orders = self._snapshot(now)
@@ -498,6 +488,29 @@ class TradingCycle:
         return (
             Outcome.ORDERED if self.execution.submit_order(intent) is not None else Outcome.DROPPED
         )
+
+    def _usable_price(self, symbol: str, bar_close: Decimal) -> Optional[Decimal]:
+        """The last trade if an entry can be planned around it, else None. None is not final: a quiet
+        symbol prints again in a minute. The signal is tried on the next tick and lapses with its own
+        expiry if the price never becomes usable."""
+        try:
+            live = self.data.fetch_latest_prices([symbol]).get(symbol)
+        except Exception as e:
+            logger.error(f"Could not fetch a live price for {symbol}: {e}")
+            live = None
+        try:
+            price = check_live_price(
+                live,
+                reference_close=bar_close,
+                now=datetime.now(timezone.utc),
+                max_age_seconds=self.settings.live_price_max_age_seconds,
+                max_deviation_pct=Decimal(str(self.settings.live_price_max_deviation_pct)),
+            )
+        except UnusableLivePrice as e:
+            logger.warning(f"No entry for {symbol} yet: {e}")
+            return None
+        logger.info(f"Live price for {symbol}: {price} (last bar close {bar_close})")
+        return price
 
     def _save_risk_decision(self, decision: Any) -> None:
         if self.risk_repo is None:

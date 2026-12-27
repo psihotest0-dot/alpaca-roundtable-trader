@@ -52,6 +52,56 @@ def test_an_approve_lets_the_signal_through_to_an_order(
     assert request.signal.symbol == "AAPL" and "close" in request.technicals
 
 
+class SlowOracle(ScriptedOracle):
+    """Approves; `meanwhile` is what happens while it thinks."""
+
+    def __init__(self, *answers: OracleVerdict) -> None:
+        super().__init__(*answers)
+        self.meanwhile: Callable[[], None] = lambda: None
+
+    def evaluate(self, request: Any) -> Any:
+        self.meanwhile()
+        return super().evaluate(request)
+
+
+def test_the_order_is_planned_on_the_price_after_the_answer_not_before_it(
+    run_cycle: RunCycle, session_factory: Any
+) -> None:
+    """The model takes up to ten seconds and the entry limit is 0.1 % above the price it is given."""
+    oracle = SlowOracle(HOLD, APPROVE)
+    cycle = run_cycle(oracle=oracle, live_price_factor=1.005)
+    held = Held(cycle)
+
+    def the_price_rises() -> None:
+        cycle.client._live_prices["AAPL"] = held.close * 1.004
+
+    oracle.meanwhile = the_price_rises
+    assert held.look(5, 0.0) == 1
+
+    with session_factory() as session:
+        (order,) = session.query(BrokerOrderModel).all()
+        assert float(order.limit_price) == pytest.approx(held.close * 1.004 * 1.001, abs=0.011)
+
+
+def test_an_approved_signal_without_a_usable_price_waits_for_one(
+    run_cycle: RunCycle, session_factory: Any
+) -> None:
+    oracle = SlowOracle(HOLD, APPROVE, APPROVE)
+    cycle = run_cycle(oracle=oracle, live_price_factor=1.005)
+    held = Held(cycle)
+
+    def the_price_goes_stale() -> None:
+        cycle.client._live_age = timedelta(minutes=10)
+
+    oracle.meanwhile = the_price_goes_stale
+    assert held.look(5, 0.0) == 0 and _orders(session_factory) == 0
+    assert len(cycle.cycle._held) == 1
+
+    oracle.meanwhile = lambda: None
+    cycle.client._live_age = timedelta(0)
+    assert held.look(6, 0.0) == 1 and _orders(session_factory) == 1
+
+
 def test_a_veto_ends_the_signal_and_it_is_not_asked_about_again(
     run_cycle: RunCycle, session_factory: Any
 ) -> None:
