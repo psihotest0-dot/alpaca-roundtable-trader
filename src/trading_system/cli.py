@@ -76,6 +76,7 @@ def log_level() -> int:
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
+    """Runs one command and returns its exit code; without one, prints the help."""
     from trading_system.observability.logging import setup_json_logger
 
     parser = create_parser()

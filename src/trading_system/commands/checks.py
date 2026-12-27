@@ -9,6 +9,8 @@ from trading_system.config import Settings
 
 
 def inject_offline_dummy_keys() -> None:
+    """Puts dummy Alpaca keys in the environment where there are none, for commands that only read
+    our own files."""
     import os
 
     os.environ["ALPACA_API_KEY"] = os.environ.get("ALPACA_API_KEY", "dummy_offline_key")
@@ -16,6 +18,7 @@ def inject_offline_dummy_keys() -> None:
 
 
 def validate_config(_args: argparse.Namespace, _load_settings: Callable[[], Settings]) -> int:
+    """`validate-config`: prints what is wrong with the settings; 1 if they are not valid."""
     from trading_system.config_check import check_config
 
     config_report = check_config()
@@ -31,6 +34,8 @@ def validate_config(_args: argparse.Namespace, _load_settings: Callable[[], Sett
 
 
 def doctor(args: argparse.Namespace, load_settings: Callable[[], Settings]) -> int:
+    """`doctor`: checks the settings and, with --network, Alpaca, the corporate actions and the
+    Oracle's backend."""
     try:
         from trading_system.config_check import unknown_key_warnings
 
@@ -90,6 +95,7 @@ def doctor(args: argparse.Namespace, load_settings: Callable[[], Settings]) -> i
 
 
 def health(_args: argparse.Namespace, load_settings: Callable[[], Settings]) -> int:
+    """`health`: the container's healthcheck; 1 if the loop, or the Oracle it needs, is not well."""
     try:
         from datetime import datetime, timezone
         from pathlib import Path
@@ -117,6 +123,7 @@ def health(_args: argparse.Namespace, load_settings: Callable[[], Settings]) -> 
 
 
 def oracle_probe(args: argparse.Namespace, load_settings: Callable[[], Settings]) -> int:
+    """`oracle-probe`: one test question to the Oracle, step by step."""
     try:
         from trading_system.oracle.checks import run_probe
         from trading_system.storage.database import get_engine, get_session_factory
@@ -134,6 +141,7 @@ def oracle_probe(args: argparse.Namespace, load_settings: Callable[[], Settings]
 
 
 def report(args: argparse.Namespace, load_settings: Callable[[], Settings]) -> int:
+    """`report`: one trading day in numbers."""
     try:
         from datetime import date, datetime, timezone
 
@@ -166,6 +174,7 @@ def report(args: argparse.Namespace, load_settings: Callable[[], Settings]) -> i
 
 
 def equity_check(args: argparse.Namespace, load_settings: Callable[[], Settings]) -> int:
+    """`equity-check`: our journal's equity against Alpaca's history; 1 if they differ."""
     try:
         from trading_system.broker.alpaca_broker import AlpacaBroker
         from trading_system.observability.equity_check import (
@@ -197,6 +206,7 @@ def equity_check(args: argparse.Namespace, load_settings: Callable[[], Settings]
 
 
 def corporate_actions(args: argparse.Namespace, load_settings: Callable[[], Settings]) -> int:
+    """`corporate-actions`: the splits, mergers and spin-offs around today for our symbols."""
     try:
         from datetime import datetime, timedelta, timezone
 
@@ -238,6 +248,7 @@ def corporate_actions(args: argparse.Namespace, load_settings: Callable[[], Sett
 
 
 def export_oracle_decisions(args: argparse.Namespace, load_settings: Callable[[], Settings]) -> int:
+    """`export-oracle-decisions`: writes the recorded decisions to a file for the backtest."""
     try:
         import json
 
@@ -263,6 +274,7 @@ def export_oracle_decisions(args: argparse.Namespace, load_settings: Callable[[]
 
 
 def backup_db(args: argparse.Namespace, load_settings: Callable[[], Settings]) -> int:
+    """`backup-db`: writes a checked, compressed archive of a database and drops the oldest ones."""
     try:
         from pathlib import Path
 

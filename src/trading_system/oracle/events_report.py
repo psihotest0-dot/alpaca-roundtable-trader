@@ -19,6 +19,8 @@ ALL_ROWS = 100_000  # every article of one stock
 
 @dataclass(frozen=True)
 class Found:
+    """An event and the stock it was found for."""
+
     symbol: str
     event: Event
     headline: str
@@ -26,6 +28,8 @@ class Found:
 
 @dataclass
 class EventsReport:
+    """What the register read in a stretch of days."""
+
     days: int
     articles: int = 0  # article-stock pairs read
     found: list[Found] = field(default_factory=list)
@@ -35,6 +39,7 @@ class EventsReport:
 
 
 def _calendar(path: Optional[Path]) -> Optional[dict[str, Any]]:
+    """The kept earnings calendar, or None."""
     if path is None:
         return None
     try:
@@ -51,6 +56,7 @@ def read_register(
     days: int,
     calendar_path: Optional[Path] = None,
 ) -> EventsReport:
+    """Reads the stored news of these stocks, and the reports in the calendar that it missed."""
     report = EventsReport(days)
     results: dict[str, set[date]] = {}  # the UTC days with a `results` event
     followed = sorted(set(symbols))
@@ -85,6 +91,7 @@ def read_register(
 
 
 def format_register(report: EventsReport, sample: int = 0, seed: int = 0) -> str:
+    """The report as text, with a sample to check by hand."""
     kinds = Counter(f.event.type for f in report.found)
     named = Counter(f.event.type for f in report.found if f.event.named)
     hedged = Counter(f.event.type for f in report.found if f.event.hedged)

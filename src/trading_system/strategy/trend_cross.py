@@ -18,6 +18,8 @@ _MARGIN = 1e-6
 
 
 class TrendCrossStrategy(BaseStrategy):
+    """The strategy the live loop runs."""
+
     name = "trend_cross"
 
     def __init__(self, config: StrategyConfig = RUNTIME_STRATEGY):
@@ -25,6 +27,7 @@ class TrendCrossStrategy(BaseStrategy):
 
     @property
     def version(self) -> str:
+        """The version from its settings."""
         return self.config.strategy_version
 
     def generate_signals(
@@ -33,6 +36,7 @@ class TrendCrossStrategy(BaseStrategy):
         data_1h: Dict[str, pd.DataFrame],
         eval_time: datetime,
     ) -> List[StrategySignal]:
+        """The signals of the bar that closed before `eval_time`."""
         return generate_signals(data_15m, data_1h, self.config, eval_time)
 
     def candidate_bars(

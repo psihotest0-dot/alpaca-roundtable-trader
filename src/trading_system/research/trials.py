@@ -23,6 +23,7 @@ CRYPTO = "crypto"
 
 
 def variant_key(signal: str, regime_filter: Optional[str], horizon: int) -> str:
+    """The name a variant is counted under."""
     return f"{signal}|{regime_filter or 'no filter'}|{horizon}"
 
 
@@ -35,6 +36,7 @@ def record_trial(
     market: str = STOCKS,
     when: Optional[datetime] = None,
 ) -> None:
+    """Journals a measurement, so that every variant tried is counted."""
     net = measurement.net
     audit.record(
         EVENT_TYPE,

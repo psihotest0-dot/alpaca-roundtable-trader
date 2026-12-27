@@ -78,6 +78,8 @@ class Slice:
 
 @dataclass(frozen=True)
 class Criteria:
+    """The written criteria, met or not."""
+
     enough_events: bool
     t_high_enough: bool
     not_one_year: bool  # without the year that contributed most, the mean is still above zero
@@ -85,6 +87,7 @@ class Criteria:
 
     @property
     def all_met(self) -> bool:
+        """True if every one is met."""
         return (
             self.enough_events
             and self.t_high_enough
@@ -95,6 +98,8 @@ class Criteria:
 
 @dataclass(frozen=True)
 class Measurement:
+    """What a daily signal did over one horizon."""
+
     signal: str
     horizon: int
     cost: float
@@ -114,6 +119,7 @@ class Measurement:
 
     @property
     def usable(self) -> bool:
+        """True if at least one day could be compared."""
         return self.vs_universe.dates > 0
 
 
@@ -129,6 +135,7 @@ def forward_returns(panel: Panel, horizon: int) -> tuple[pd.DataFrame, pd.Series
 
 
 def _slice(label: str, values: np.ndarray, mask: np.ndarray, events: np.ndarray, lag: int) -> Slice:
+    """The numbers of the chosen days."""
     stat = hac_mean(values, mask, lag)
     chosen = np.asarray(mask, dtype=bool) & np.isfinite(values)
     positive = float((values[chosen] > 0).mean()) if chosen.any() else float("nan")
@@ -215,6 +222,7 @@ def _criteria(
     years: np.ndarray,
     min_events: int = CRITERIA_MIN_INDEPENDENT_EVENTS,
 ) -> Criteria:
+    """Checks the written criteria."""
     contributions = {
         int(s.label): float(np.nansum(net_values[days & (years == int(s.label))])) for s in by_year
     }
@@ -233,6 +241,7 @@ def _criteria(
 
 
 def format_measurement(m: Measurement) -> str:
+    """The measurement as text."""
     asset, market = m.rules.asset, m.rules.market
     lines = [
         f"{m.signal}, held {m.horizon} trading day{'s' if m.horizon > 1 else ''} "
@@ -278,6 +287,7 @@ def format_measurement(m: Measurement) -> str:
 
 
 def development_note() -> str:
+    """What a reader must know about the daily data."""
     return (
         f"Development part only: the hold-out from {HOLDOUT_START} is not loaded. Stocks are "
         "today's large companies (survivorship), which flatters anything that buys past winners."

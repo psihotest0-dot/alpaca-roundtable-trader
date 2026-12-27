@@ -24,12 +24,15 @@ logger = logging.getLogger(__name__)
 
 
 class ShadowOracle:
+    """Asks the model and tells the loop APPROVE, whatever it said."""
+
     name = "shadow"
 
     def __init__(self, provider: OracleProvider) -> None:
         self.provider = provider
 
     def evaluate(self, request: OracleRequest) -> OracleDecision:
+        """Asks, so that the answer is on record, and approves."""
         signal_id = request.signal.signal_id or ""
         try:
             real = self.provider.evaluate(request)

@@ -87,6 +87,7 @@ def _one_line(text: str, limit: int = 200) -> str:
 
 
 def _without_none(values: dict[str, Any]) -> dict[str, Any]:
+    """The dictionary without its empty values."""
     return {key: value for key, value in values.items() if value is not None}
 
 
@@ -106,10 +107,13 @@ def _prompt_version(value: Any) -> Optional[str]:
 
 
 def _token_is_usable(token: str) -> bool:
+    """True if the token can go in a header."""
     return bool(token) and token.isascii() and token.isprintable() and " " not in token
 
 
 class BackendOracle:
+    """Asks the owner's Go backend; anything but a clean answer is a HOLD that failed."""
+
     name = "backend"
 
     def __init__(
@@ -144,6 +148,7 @@ class BackendOracle:
 
     @classmethod
     def from_settings(cls, settings: Any) -> "BackendOracle":
+        """The Oracle the settings describe."""
         return cls(
             settings.oracle_backend_url,
             settings.oracle_backend_token.get_secret_value(),
@@ -156,6 +161,7 @@ class BackendOracle:
     # ------------------------------------------------------------------ the question
 
     def evaluate(self, request: OracleRequest) -> OracleDecision:
+        """Asks about one signal; never raises."""
         signal_id = request.signal.signal_id or ""
         try:
             return self._evaluate(request, signal_id)
@@ -163,6 +169,7 @@ class BackendOracle:
             return self._failed(signal_id, INTERNAL, f"Oracle backend: {type(e).__name__}")
 
     def _evaluate(self, request: OracleRequest, signal_id: str) -> OracleDecision:
+        """The call itself: one request, its answer read strictly."""
         if not _token_is_usable(self._token):
             return self._failed(
                 signal_id, UNAUTHORIZED, "Oracle backend: no usable ORACLE_BACKEND_TOKEN is set"
@@ -216,6 +223,7 @@ class BackendOracle:
         return decision
 
     def _body(self, request: OracleRequest) -> bytes:
+        """The request as the backend's contract wants it."""
         payload = request.model_dump(mode="json")
         payload["signal"] = _without_none(payload["signal"])
         if self.signal_id_suffix and payload["signal"].get("signal_id"):
@@ -311,10 +319,12 @@ class BackendOracle:
     # ------------------------------------------------------------------ failures
 
     def _transport_failure(self, signal_id: str, kind: str, reason: str) -> OracleDecision:
+        """A failed call that also pauses the next ones for a while."""
         self._skip_until = self._clock() + FAILURE_COOLDOWN_SECONDS
         return self._failed(signal_id, kind, reason)
 
     def _failed(self, signal_id: str, kind: str, reason: str) -> OracleDecision:
+        """A HOLD that says the call failed, and how."""
         logger.warning(f"{reason} [signal_id={signal_id}, kind={kind}]")
         return OracleDecision(
             signal_id=signal_id,

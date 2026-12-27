@@ -48,6 +48,8 @@ _MARGIN = 1e-6
 
 
 class DipInUptrendStrategy(BaseStrategy):
+    """Buys a dip (RSI under the bound) while the hourly trend is up; variant 19."""
+
     name = "dip_in_uptrend"
 
     def __init__(self, config: StrategyConfig = RUNTIME_STRATEGY):
@@ -60,6 +62,7 @@ class DipInUptrendStrategy(BaseStrategy):
 
     @property
     def version(self) -> str:
+        """The version, with the two numbers of the rule in it."""
         return self.config.strategy_version
 
     def generate_signals(
@@ -68,6 +71,7 @@ class DipInUptrendStrategy(BaseStrategy):
         data_1h: Dict[str, pd.DataFrame],
         eval_time: datetime,
     ) -> List[StrategySignal]:
+        """The signals of the bar that closed before `eval_time`."""
         config = self.config
         signals: List[StrategySignal] = []
         for symbol, raw_15m in data_15m.items():

@@ -4,6 +4,7 @@ import argparse
 
 
 def create_parser() -> argparse.ArgumentParser:
+    """The parser of the command line, with every command and its options."""
     parser = argparse.ArgumentParser(
         description="Alpaca Roundtable Trader - Automated paper trading system."
     )

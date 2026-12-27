@@ -92,6 +92,8 @@ class Row:
 
 @dataclass(frozen=True)
 class View:
+    """The trades on a view's side, and those they are compared with."""
+
     candidate: list[Point]
     comparison: list[Point]  # paired: the same trades as `candidate`, in the same order
     paired: bool
@@ -102,6 +104,8 @@ class View:
 
 @dataclass(frozen=True)
 class Detail:
+    """The numbers behind a verdict."""
+
     mean: float  # the candidate's mean net trade
     t: float  # against zero
     comparison_mean: float
@@ -120,6 +124,8 @@ class Detail:
 
 @dataclass(frozen=True)
 class OverlayJudgement:
+    """The verdict on one view, its counts and its numbers."""
+
     name: str
     base_trades: int  # mature played trades of the base strategy
     left_out: int
@@ -142,6 +148,7 @@ def _rows(
     settings: Any,
     contexts: Mapping[tuple[str, str], Mapping[str, Any]],
 ) -> list[Row]:
+    """The played trades, with the state of the world at their signals."""
     played = sorted(
         play_out(signals, bars, settings, one_at_a_time=True).trades, key=lambda t: t.entry_time
     )
@@ -157,6 +164,7 @@ def _rows(
 
 
 def _point(row: Row, value: Optional[float] = None) -> Point:
+    """The trade as a point, with its own result or another value."""
     return Point(row.entry, row.value if value is None else value, row.still_open, row.stopped)
 
 
@@ -209,6 +217,7 @@ def stress_view(rows: Sequence[Row]) -> View:
 
 
 def _positive(value: Any) -> bool:
+    """True for a number above zero."""
     return isinstance(value, (int, float)) and not isinstance(value, bool) and value > 0
 
 
@@ -216,10 +225,12 @@ def _positive(value: Any) -> bool:
 
 
 def _mean(values: Sequence[float]) -> float:
+    """The mean; NaN for nothing."""
     return float(np.mean(values)) if len(values) else float("nan")
 
 
 def _detail(view: View) -> Detail:
+    """The numbers of a look, against the comparison."""
     candidate = sorted(range(len(view.candidate)), key=lambda i: view.candidate[i].entry)
     cand = [view.candidate[i] for i in candidate]
     comparison = (
@@ -277,10 +288,12 @@ def _detail(view: View) -> Detail:
 
 
 def _spread(values: Sequence[float]) -> float:
+    """The standard deviation; 0 for fewer than two values."""
     return statistics.pstdev(values) if len(values) > 1 else 0.0
 
 
 def _verdict(detail: Detail, bar: float, paired: bool) -> tuple[str, str]:
+    """The verdict, and which criteria failed."""
     failed: list[str] = []
     if not (detail.mean > 0 and detail.t >= bar):
         failed.append(
@@ -401,6 +414,7 @@ def judge_overlays(
 
 
 def format_overlays(results: Sequence[OverlayJudgement]) -> str:
+    """The judgements as text."""
     lines = [
         "Variants 21 to 23 (plan section 17): views over the recorded signals of the observer, "
         "nothing traded; the state of the world is the signal_context recorded from 2026-11-20:"

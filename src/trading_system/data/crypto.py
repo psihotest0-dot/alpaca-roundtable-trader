@@ -71,6 +71,8 @@ def eligible_pairs(counts: Mapping[str, tuple[int, int]], days: int) -> list[str
 
 @dataclass
 class CryptoUpdate:
+    """What an update of the crypto bars wrote, and the pairs nothing came for."""
+
     rows_written: int = 0
     no_data: list[str] = field(default_factory=list)
 

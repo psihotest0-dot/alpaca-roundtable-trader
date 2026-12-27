@@ -12,6 +12,8 @@ from typing import Any, Optional
 
 
 class Heartbeat:
+    """The file the loop writes to show that it is alive."""
+
     def __init__(self, path: Path) -> None:
         self.path = path
 

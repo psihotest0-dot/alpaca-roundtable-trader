@@ -1,7 +1,11 @@
+"""The numbers of the live strategy."""
+
 from pydantic import BaseModel, Field
 
 
 class StrategyConfig(BaseModel):
+    """The periods and the bounds of the trend strategy; its version goes into every signal's id."""
+
     strategy_version: str = "v1.0"
 
     # 15m Timeframe Configuration

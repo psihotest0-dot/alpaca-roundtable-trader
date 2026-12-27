@@ -82,6 +82,8 @@ class Pair:
 
 @dataclass(frozen=True)
 class Detail:
+    """The numbers behind a verdict."""
+
     mean: float  # the candidate's mean net trade
     t: float  # against zero
     fixed_mean: float
@@ -100,6 +102,8 @@ class Detail:
 
 @dataclass(frozen=True)
 class AtrJudgement:
+    """The verdict on a candidate exit, its counts and its numbers."""
+
     run_days: int
     signals: int  # mature control signals
     pairs: int  # trades with both exits
@@ -146,6 +150,7 @@ def pair_up(base: list[ShadowTrade], candidate: list[ShadowTrade]) -> tuple[list
 def _pairs(
     signals: list[SignalToPlay], bars: MarketBarRepository, settings: Any
 ) -> tuple[list[Pair], int, Played]:
+    """The same signals played with the live exit and with the candidate's."""
     base = play_out(signals, bars, settings, one_at_a_time=True)
     taken = {t.signal_id for t in base.trades}
     candidate = play_out(
@@ -156,10 +161,12 @@ def _pairs(
 
 
 def _mean(values: list[float]) -> float:
+    """The mean; NaN for nothing."""
     return float(np.mean(values)) if values else float("nan")
 
 
 def _detail(pairs: list[Pair]) -> Detail:
+    """The numbers of a look: means, paired t, halves, days."""
     atr = [p.candidate for p in pairs]
     fixed = [p.fixed for p in pairs]
     diff = [p.candidate - p.fixed for p in pairs]
@@ -197,6 +204,7 @@ def _detail(pairs: list[Pair]) -> Detail:
 
 
 def _verdict(detail: Detail, bar: float) -> tuple[str, str]:
+    """The verdict, and which criteria failed."""
     failed: list[str] = []
     if not (detail.mean > 0 and detail.t >= bar):
         failed.append(
@@ -307,6 +315,7 @@ def judge_paired_exit(
 
 
 def format_atr_exit(j: AtrJudgement) -> str:
+    """The ATR exit's judgement as text."""
     return format_paired_exit(
         j,
         f"The ATR exit candidate ({ATR_CANDIDATE}: stop {ATR_EXIT.stop_atr} ATR, target "
@@ -317,6 +326,7 @@ def format_atr_exit(j: AtrJudgement) -> str:
 
 
 def format_paired_exit(j: AtrJudgement, title: str, unplayed: str = "") -> str:
+    """The judgement of a candidate exit as text."""
     lines = [
         title,
         f"  {j.signals} mature control signals, {j.pairs} paired trades{unplayed}; "

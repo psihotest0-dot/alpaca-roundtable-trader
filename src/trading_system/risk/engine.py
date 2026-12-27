@@ -1,3 +1,5 @@
+"""The rules that size an entry or refuse it: the last word before execution."""
+
 from datetime import datetime
 from decimal import Decimal
 import math
@@ -20,6 +22,8 @@ from trading_system.domain.models import (
 
 
 class RiskEngine:
+    """Judges a signal against the account, the positions and the limits."""
+
     def __init__(self, settings: Settings, clock: Callable[[], datetime] = _now_utc):
         """`clock` says what time it is for the signal-expiry and trading-day checks. The live
         system leaves the default (the real time); the backtest passes the time of the bar it
@@ -36,6 +40,7 @@ class RiskEngine:
         current_price: Decimal,
         state: TradingState,
     ) -> Tuple[RiskDecision, Optional[OrderIntent]]:
+        """The decision and, if it is yes, the order that is allowed."""
         now = self._clock()
 
         # 1. State and Snapshot validations
@@ -212,6 +217,7 @@ class RiskEngine:
 
 
 def _refused(signal: StrategySignal, why: str) -> RiskDecision:
+    """A no, with its reason."""
     return RiskDecision(signal_id=signal.signal_id or "", approved=False, reasoning=why)
 
 

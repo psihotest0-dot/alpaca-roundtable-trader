@@ -1,3 +1,5 @@
+"""`python -m trading_system`: runs the command line."""
+
 import sys
 from trading_system.cli import main
 

@@ -33,6 +33,7 @@ class _TimeoutAdapter(HTTPAdapter):
         cert: Any = None,
         proxies: Any = None,
     ) -> Response:
+        """Sends the request, with our limits when the caller set none."""
         limit = (CONNECT_TIMEOUT, READ_TIMEOUT) if timeout is None else timeout
         return super().send(request, stream, limit, verify, cert, proxies)
 

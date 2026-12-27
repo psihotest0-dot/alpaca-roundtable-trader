@@ -1,3 +1,5 @@
+"""The replay of stored candles through the strategy, the risk engine and the bracket's exits."""
+
 import numpy as np
 import pandas as pd
 from collections import Counter
@@ -52,6 +54,8 @@ class ReplayOracleError(ValueError):
 
 
 class BacktestEngine:
+    """One replay, bar by bar, with the live loop's order of decisions."""
+
     def __init__(
         self,
         settings: Settings,
@@ -122,6 +126,7 @@ class BacktestEngine:
             self._load_replay_oracle(bt_config.replay_oracle_path)
 
     def _clock(self) -> datetime:
+        """The time of the decision being replayed: the risk engine's clock."""
         return self._decision_time
 
     def _load_replay_oracle(self, path: str) -> None:
@@ -157,6 +162,7 @@ class BacktestEngine:
         logger.info(f"Loaded {len(self.oracle_decisions)} oracle decisions from replay.")
 
     def run(self) -> BacktestResult:
+        """Replays every 15-minute bar in order and returns the result."""
         self._prepare()
 
         # Align all unique timestamps from 15m data
@@ -203,12 +209,15 @@ class BacktestEngine:
         return self._generate_report()
 
     def _start_day_if_new(self, current_time: datetime) -> None:
+        """At the first bar of a New York day, notes the equity the daily loss is measured from."""
         day = trading_day(current_time)
         if day != self._day:
             self._day = day
             self._day_start_equity = self._last_equity
 
     def _look_for_entries(self, current_time: datetime) -> None:
+        """Decides on the signals of the bar that has just closed: the replayed Oracle, risk,
+        entry."""
         self._decision_time = current_time + ENTRY_DELAY
         # The strategy works on closed bars only, judged by the evaluation time.
         data_15m, data_1h = self._strategy_inputs(current_time)
@@ -273,11 +282,14 @@ class BacktestEngine:
 
     @staticmethod
     def _window(frame: pd.DataFrame, current_time: datetime, span: pd.Timedelta) -> pd.DataFrame:
+        """The bars of `span` before `current_time`, without the one that starts at it."""
         first = frame.index.searchsorted(current_time - span, side="left")
         end = frame.index.searchsorted(current_time, side="left")
         return frame.iloc[first:end]
 
     def _apply_oracle(self, sig: StrategySignal) -> bool:
+        """True if the replayed Oracle approved the signal or there is no replay file; a signal
+        missing from the file is not approved."""
         # Only a replay file brings an Oracle into a backtest. ORACLE_ENABLED is the live loop's
         # switch: with it on and no file, every signal used to be refused ("not in the replay")
         # and the backtest showed no trades at all.
@@ -489,6 +501,7 @@ class BacktestEngine:
         )
 
     def _process_bar_executions(self, current_time: datetime) -> None:
+        """Closes the positions whose stop or target the bar reached; regular session only."""
         # The bracket's legs at Alpaca are GTC without extended hours: they act only in the
         # regular session, so a pre- or after-market bar closes nothing (2026-11-27; before, 20 of
         # 129 exits of the live strategy over 180 days were taken on such bars). A gap past a level
@@ -554,6 +567,7 @@ class BacktestEngine:
             self.positions.pop(sym, None)
 
     def _calculate_equity(self, current_time: datetime) -> Decimal:
+        """Cash plus the positions at their last known close."""
         equity = self.cash
         for sym, pos in self.positions.items():
             df = self.df_15m.get(sym)
@@ -568,6 +582,7 @@ class BacktestEngine:
         return equity
 
     def _generate_report(self) -> BacktestResult:
+        """The result of the whole replay, open positions valued at the last close."""
         # Close all open positions at last known price for final equity calculation
         final_equity = self.cash
         for sym, pos in self.positions.items():

@@ -1,3 +1,5 @@
+"""What the parts of the bot hand to each other, checked by pydantic."""
+
 from decimal import Decimal
 from datetime import datetime, timezone
 from typing import Optional
@@ -8,10 +10,13 @@ from .enums import SignalDirection, OrderSide, OrderType, OrderStatus, OracleVer
 
 
 def _now_utc() -> datetime:
+    """The time now, in UTC."""
     return datetime.now(timezone.utc)
 
 
 class StrategySignal(BaseModel):
+    """A strategy's wish to enter, made from one closed bar."""
+
     version: str
     symbol: str
     timeframe: str
@@ -23,6 +28,8 @@ class StrategySignal(BaseModel):
 
     @model_validator(mode="after")
     def compute_signal_id(self) -> "StrategySignal":
+        """The same signal always gets the same id: a hash of version, symbol, timeframe, bar and
+        direction."""
         if not self.signal_id:
             # Deterministic ID: version + symbol + timeframe + closed_bar_timestamp + direction
             unique_string = f"{self.version}_{self.symbol}_{self.timeframe}_{self.closed_bar_timestamp.isoformat()}_{self.direction.value}"
@@ -60,10 +67,12 @@ class OracleDecision(BaseModel):
     @field_validator("reason")
     @classmethod
     def _short_reason(cls, value: str) -> str:
+        """Cuts the reason at 500 characters."""
         return value[:500]
 
     @model_validator(mode="after")
     def _failure_is_not_an_opinion(self) -> "OracleDecision":
+        """A call that failed can only be a HOLD, and only such a call has an error kind."""
         if self.failed and self.verdict is not OracleVerdict.HOLD:
             raise ValueError("A failed Oracle call can only be a HOLD.")
         if self.error_kind and not self.failed:
@@ -72,10 +81,13 @@ class OracleDecision(BaseModel):
 
     @property
     def approved(self) -> bool:
+        """True only for an APPROVE."""
         return self.verdict is OracleVerdict.APPROVE
 
 
 class RiskDecision(BaseModel):
+    """Risk's yes or no, with the reason."""
+
     signal_id: str
     approved: bool
     reasoning: str
@@ -85,6 +97,8 @@ class RiskDecision(BaseModel):
 
 
 class OrderIntent(BaseModel):
+    """The order risk allows: what execution is asked to send."""
+
     signal_id: str
     symbol: str
     side: OrderSide
@@ -97,6 +111,8 @@ class OrderIntent(BaseModel):
 
 
 class BrokerOrder(BaseModel):
+    """An order as we know it; our client_order_id is its identity."""
+
     client_order_id: str
     # None until the broker has acknowledged the order (e.g. while it is SUBMITTING).
     broker_id: Optional[str] = None
@@ -113,6 +129,8 @@ class BrokerOrder(BaseModel):
 
 
 class PositionSnapshot(BaseModel):
+    """A position at one moment."""
+
     symbol: str
     quantity: Decimal
     market_value: Decimal
@@ -121,6 +139,8 @@ class PositionSnapshot(BaseModel):
 
 
 class AccountSnapshot(BaseModel):
+    """The account at one moment."""
+
     equity: Decimal
     cash: Decimal
     buying_power: Decimal
@@ -131,6 +151,8 @@ class AccountSnapshot(BaseModel):
 
 
 class TradingState(BaseModel):
+    """What must survive a restart: the halt and the day's start equity."""
+
     is_trading_halted: bool = False
     halt_reason: Optional[str] = None
     daily_start_equity: Optional[Decimal] = None

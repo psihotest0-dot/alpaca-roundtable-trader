@@ -20,6 +20,8 @@ from trading_system.strategy.registry import get_strategy
 
 @dataclass(frozen=True)
 class ComparisonRow:
+    """One strategy's line in the comparison."""
+
     name: str
     version: str
     signals: int
@@ -42,6 +44,8 @@ def compare_strategies(
     df_1h: Dict[str, pd.DataFrame],
     names: Sequence[str],
 ) -> List[ComparisonRow]:
+    """Replays each named strategy over the same candles and costs; an unknown name raises
+    ValueError."""
     rows: List[ComparisonRow] = []
     for name in names:
         strategy = get_strategy(name)  # raises ValueError for an unknown name, before any run
@@ -66,6 +70,7 @@ def compare_strategies(
 
 
 def format_comparison(rows: Sequence[ComparisonRow]) -> str:
+    """The comparison as a table, one strategy a line."""
     width = max([len("strategy"), *(len(r.name) for r in rows)]) + 2
     header = (
         f"{'strategy':<{width}}{'signals':>8}{'trades':>7}{'return':>9}{'PF':>6}{'win':>7}"

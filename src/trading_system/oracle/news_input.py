@@ -80,6 +80,7 @@ def clean_for_model(text: str, limit: int) -> str:
 
 
 def _same_story(headline: str) -> str:
+    """The headline without case and punctuation, so that one story gives one text."""
     return _NOT_ALNUM.sub(" ", headline.lower()).strip()
 
 

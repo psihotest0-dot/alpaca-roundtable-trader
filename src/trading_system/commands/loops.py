@@ -9,6 +9,7 @@ from trading_system.config import Settings
 
 
 def run(args: argparse.Namespace, load_settings: Callable[[], Settings]) -> int:
+    """`run`: the trading loop, dry-run or with real paper orders (`--paper`)."""
     is_paper = getattr(args, "paper", False)
     mode = "Paper" if is_paper else "Dry-Run"
     print(f"Starting Orchestrator in {mode} mode...")
@@ -37,6 +38,7 @@ def run(args: argparse.Namespace, load_settings: Callable[[], Settings]) -> int:
 
 
 def observe(_args: argparse.Namespace, load_settings: Callable[[], Settings]) -> int:
+    """`observe`: the Oracle observer, which places no orders."""
     print("Starting the Oracle observer (no orders)...")
     try:
         from trading_system.runtime.orchestrator import Orchestrator
@@ -54,6 +56,7 @@ def observe(_args: argparse.Namespace, load_settings: Callable[[], Settings]) ->
 
 
 def fractional_run(_args: argparse.Namespace, load_settings: Callable[[], Settings]) -> int:
+    """`fractional-run`: the fractional trial in the second paper account."""
     print("Starting the fractional paper trial (real paper orders in the SECOND account)...")
     try:
         from trading_system.runtime.orchestrator import Orchestrator
@@ -71,6 +74,7 @@ def fractional_run(_args: argparse.Namespace, load_settings: Callable[[], Settin
 
 
 def fractional_report(_args: argparse.Namespace, load_settings: Callable[[], Settings]) -> int:
+    """`fractional-report`: the trial's journal against its written criteria."""
     try:
         from datetime import datetime, timezone
 
@@ -89,6 +93,7 @@ def fractional_report(_args: argparse.Namespace, load_settings: Callable[[], Set
 
 
 def fractional_resume(_args: argparse.Namespace, load_settings: Callable[[], Settings]) -> int:
+    """`fractional-resume`: lifts the trial's halt if every position has a standing stop."""
     try:
         from datetime import datetime, timezone
 
@@ -107,6 +112,7 @@ def fractional_resume(_args: argparse.Namespace, load_settings: Callable[[], Set
 
 
 def pause_entries(_args: argparse.Namespace, load_settings: Callable[[], Settings]) -> int:
+    """`pause-entries`: stops new entries until they are resumed."""
     print("Pausing entries...")
     try:
         from trading_system.runtime.orchestrator import Orchestrator
@@ -121,6 +127,8 @@ def pause_entries(_args: argparse.Namespace, load_settings: Callable[[], Setting
 
 
 def resume_entries(args: argparse.Namespace, load_settings: Callable[[], Settings]) -> int:
+    """`resume-entries`: lifts the halt after comparing the account with our records, or by
+    force."""
     print("Resuming entries...")
     try:
         from trading_system.runtime.account_check import format_account_check
@@ -149,6 +157,7 @@ def resume_entries(args: argparse.Namespace, load_settings: Callable[[], Setting
 
 
 def reconcile(_args: argparse.Namespace, load_settings: Callable[[], Settings]) -> int:
+    """`reconcile`: compares the account with our records; 1 if something is wrong."""
     print("Comparing the account with our records...")
     try:
         from trading_system.runtime.account_check import format_account_check
@@ -164,6 +173,7 @@ def reconcile(_args: argparse.Namespace, load_settings: Callable[[], Settings]) 
 
 
 def status(_args: argparse.Namespace, load_settings: Callable[[], Settings]) -> int:
+    """`status`: prints the halt, its reason and the day's start equity."""
     print("Fetching system status...")
     try:
         from trading_system.runtime.orchestrator import Orchestrator

@@ -46,6 +46,8 @@ MAX_CATCH_UP = timedelta(days=30)  # after a long stop, no further back than thi
 
 
 class _TextExtractor(HTMLParser):
+    """Keeps the text of an HTML article, a new line at each block."""
+
     _BLOCKS = frozenset(
         {"p", "br", "div", "li", "ul", "ol", "tr", "table", "blockquote"}
         | {f"h{n}" for n in range(1, 7)}
@@ -58,18 +60,21 @@ class _TextExtractor(HTMLParser):
         self._skipping = 0
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, Optional[str]]]) -> None:
+        """Starts to skip a script or a style; a block starts a new line."""
         if tag in self._SKIPPED:
             self._skipping += 1
         elif tag in self._BLOCKS:
             self.parts.append("\n")
 
     def handle_endtag(self, tag: str) -> None:
+        """Ends the skipping; a block ends its line."""
         if tag in self._SKIPPED:
             self._skipping = max(0, self._skipping - 1)
         elif tag in self._BLOCKS:
             self.parts.append("\n")
 
     def handle_data(self, data: str) -> None:
+        """Keeps the text that is not skipped."""
         if not self._skipping:
             self.parts.append(data)
 
@@ -87,6 +92,7 @@ def strip_html(text: str) -> str:
 
 
 def to_item(article: News) -> NewsItem:
+    """Alpaca's article as ours: plain text, cut at the limit."""
     body = strip_html(article.content)
     seen: dict[str, None] = {}
     for symbol in article.symbols:
@@ -131,6 +137,8 @@ class NewsFeed:
 
 @dataclass
 class NewsReport:
+    """What an update of the news stored, and the windows that hit the request limit."""
+
     new: int = 0
     updated: int = 0
     unchanged: int = 0

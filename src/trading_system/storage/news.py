@@ -52,10 +52,14 @@ _CHUNK = 400
 
 
 class NewsBase(DeclarativeBase):
+    """The parent of the news tables."""
+
     pass
 
 
 class NewsArticleModel(NewsBase):
+    """The articles, by Alpaca's id."""
+
     __tablename__ = "news_articles"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)  # Alpaca's own id
@@ -72,6 +76,8 @@ class NewsArticleModel(NewsBase):
 
 
 class NewsSymbolModel(NewsBase):
+    """Which article is about which stock."""
+
     __tablename__ = "news_symbols"
 
     article_id: Mapped[int] = mapped_column(ForeignKey("news_articles.id"), primary_key=True)
@@ -100,6 +106,8 @@ class NewsItem:
 
 @dataclass(frozen=True)
 class StoredNews:
+    """An article as it is read back."""
+
     id: int
     source: str
     headline: str
@@ -113,12 +121,16 @@ class StoredNews:
 
 @dataclass
 class SaveReport:
+    """How many articles were new, changed or already there."""
+
     new: int = 0
     updated: int = 0
     unchanged: int = 0
 
 
 class NewsRepository:
+    """Writes and reads the news cache."""
+
     def __init__(self, session_factory: "sessionmaker[Session]"):
         self._session_factory = session_factory
 
@@ -178,6 +190,7 @@ class NewsRepository:
 
     @staticmethod
     def _row(item: NewsItem, seen_at: datetime) -> dict[str, object]:
+        """The article as a table row."""
         return {
             "id": item.id,
             "source": item.source,
@@ -266,6 +279,7 @@ class NewsRepository:
         return None if newest is None else aware(newest)
 
     def count(self) -> int:
+        """How many articles are stored."""
         with self._session_factory() as session:
             return int(session.execute(select(func.count(NewsArticleModel.id))).scalar_one())
 

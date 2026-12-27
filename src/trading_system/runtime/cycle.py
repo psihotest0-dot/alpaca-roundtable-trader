@@ -80,6 +80,8 @@ class Outcome(Enum):
 
 @dataclass
 class HeldSignal:
+    """A signal that waits for an answer, with the bars it came from."""
+
     signal: StrategySignal
     # What the signal was generated from, for asking again.
     bars_15m: dict[str, pd.DataFrame]
@@ -96,6 +98,7 @@ class ModelHold:
 
 
 def _away_pct(price: Decimal, bar_close: Decimal) -> Decimal:
+    """How far the price is from the bar's close, in per cent."""
     return abs(price - bar_close) / bar_close * 100
 
 
@@ -141,6 +144,8 @@ def ensure_daily_start_equity(
 
 
 class TradingCycle:
+    """One pass of the trading loop, from the closed bar to the orders."""
+
     def __init__(
         self,
         *,
@@ -189,6 +194,7 @@ class TradingCycle:
 
     @property
     def watchlist(self) -> list[str]:
+        """The symbols this loop trades."""
         return list(self.settings.watchlist_symbols)
 
     # ------------------------------------------------------------------ entries
@@ -247,6 +253,7 @@ class TradingCycle:
         return self._peak_equity
 
     def _journal(self, now: datetime, bar_start: datetime, report: EntriesReport) -> None:
+        """Writes what the pass did to the journal; a failure costs only the record."""
         if self.audit_repo is None:
             return
         try:
@@ -272,6 +279,7 @@ class TradingCycle:
             logger.warning(f"Could not journal the entry look-up: {e}")
 
     def _equity_now(self) -> Optional[str]:
+        """The equity for the journal, or None."""
         try:
             return str(_amount(self.broker.get_account().equity, "the account's equity"))
         except Exception:  # the journal is better with a gap than with no entry
@@ -400,6 +408,7 @@ class TradingCycle:
         return ordered
 
     def _release(self, signal_id: str) -> None:
+        """Forgets a signal that no longer waits."""
         self._held.pop(signal_id, None)
         self._model_holds.pop(signal_id, None)
 
@@ -526,6 +535,7 @@ class TradingCycle:
         return price
 
     def _save_risk_decision(self, decision: Any) -> None:
+        """Keeps the decision; a failure costs only the record."""
         if self.risk_repo is None:
             return
         try:
@@ -704,6 +714,7 @@ class TradingCycle:
                 logger.exception(f"Housekeeping step failed: {name}")
 
     def _reconcile(self, now: datetime) -> None:
+        """Refreshes our orders from the broker."""
         report = reconcile_orders(self.broker, self.execution, self.order_repo, now)
         if report.failed:
             logger.warning(f"Could not refresh {len(report.failed)} order(s): {report.failed}")
@@ -711,6 +722,7 @@ class TradingCycle:
             metrics.reconciled()
 
     def _record_fills(self, now: datetime) -> None:
+        """Stores the new fills, from the last one on record."""
         after = self._fills_after
         if after is None:
             known = self.order_repo.fills_known_until()

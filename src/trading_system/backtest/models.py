@@ -1,3 +1,5 @@
+"""What a backtest is given and what it returns."""
+
 from decimal import Decimal
 from datetime import datetime
 from typing import Dict, Optional, List, Tuple
@@ -7,6 +9,8 @@ from trading_system.domain.enums import OrderSide
 
 
 class BacktestConfig(BaseModel):
+    """The money and the costs of a replay, and the Oracle decisions to replay."""
+
     initial_capital: Decimal = Field(default=Decimal("100000.0"))
     fee_per_trade: Decimal = Field(
         default=Decimal("0.0"), description="Flat fee per trade execution."
@@ -22,6 +26,8 @@ class BacktestConfig(BaseModel):
 
 
 class BacktestTrade(BaseModel):
+    """One trade of the replay, from entry to exit."""
+
     symbol: str
     side: OrderSide
     quantity: Decimal
@@ -61,6 +67,8 @@ class ShadowTrade(BaseModel):
 
 
 class BacktestPosition(BaseModel):
+    """A position the replay holds, with the levels that close it."""
+
     symbol: str
     quantity: Decimal
     average_entry_price: Decimal
@@ -72,6 +80,8 @@ class BacktestPosition(BaseModel):
 
 
 class BacktestResult(BaseModel):
+    """The outcome of a replay: the money, the trades and the signals that did not trade."""
+
     initial_capital: Decimal
     final_capital: Decimal
     total_return_pct: float

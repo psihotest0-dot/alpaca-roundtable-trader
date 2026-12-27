@@ -82,6 +82,8 @@ class CorporateActionsIncomplete(RuntimeError):
 
 @dataclass(frozen=True)
 class CorporateEvent:
+    """One corporate action that changes what a holder has."""
+
     kind: str  # the API's name for the type: "spin_offs", "forward_splits", ...
     affected: tuple[str, ...]  # the symbols whose holders are changed by the event
     day: date  # the ex-date, else the effective date, else the processing date
@@ -89,6 +91,7 @@ class CorporateEvent:
 
 
 def _symbols_of(item: Any, fields: Iterable[str]) -> tuple[str, ...]:
+    """The symbols in these fields, in capitals, once each."""
     found: list[str] = []
     for name in fields:
         value = getattr(item, name, None)
@@ -98,10 +101,13 @@ def _symbols_of(item: Any, fields: Iterable[str]) -> tuple[str, ...]:
 
 
 def _number(value: Any) -> str:
+    """A number as text, "?" if there is none."""
     return f"{value:g}" if isinstance(value, (int, float)) else "?"
 
 
 def _describe(kind: str, item: Any) -> str:
+    """One plain line about the event."""
+
     def text(name: str) -> str:
         return str(getattr(item, name, None) or "?")
 
@@ -141,7 +147,11 @@ def event_from(kind: str, item: Any) -> Optional[CorporateEvent]:
 
 
 class _Client(Protocol):
-    def get_corporate_actions(self, request_params: CorporateActionsRequest) -> Any: ...
+    """The part of Alpaca's client used here."""
+
+    def get_corporate_actions(self, request_params: CorporateActionsRequest) -> Any:
+        """The corporate actions that fit the request."""
+        ...
 
 
 class CorporateActionsFeed:
@@ -172,6 +182,8 @@ class CorporateActionsFeed:
         return events, returned
 
     def _window(self, symbols: Sequence[str], start: date, end: date) -> list[CorporateEvent]:
+        """The events of a stretch of days, halved and asked again when one call cannot hold them
+        all."""
         events, returned = self._fetch(symbols, start, end)
         if returned < MAX_EVENTS_PER_CALL:
             return events
@@ -205,9 +217,15 @@ def format_events(events: Sequence[CorporateEvent]) -> str:
 
 
 class _Holdings(Protocol):
-    def get_positions(self) -> Any: ...
+    """The part of the broker that says what we hold."""
 
-    def get_open_orders(self) -> Any: ...
+    def get_positions(self) -> Any:
+        """The open positions."""
+        ...
+
+    def get_open_orders(self) -> Any:
+        """The open orders."""
+        ...
 
 
 def held_symbols(broker: _Holdings) -> list[str]:
@@ -219,7 +237,11 @@ def held_symbols(broker: _Holdings) -> list[str]:
 
 
 class _Feed(Protocol):
-    def events(self, symbols: Sequence[str], start: date, end: date) -> list[CorporateEvent]: ...
+    """Where the events come from."""
+
+    def events(self, symbols: Sequence[str], start: date, end: date) -> list[CorporateEvent]:
+        """The events of these symbols between two days."""
+        ...
 
 
 def check_holdings(feed: _Feed, broker: _Holdings, today: date, days: int = 7) -> list[str]:

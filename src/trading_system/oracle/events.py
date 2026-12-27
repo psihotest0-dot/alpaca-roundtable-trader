@@ -37,6 +37,8 @@ READ_ROWS = 500  # three days of one stock, far more than the busiest one has
 
 
 class EventType(str, Enum):
+    """The kinds of event the register knows."""
+
     GUIDANCE_CUT = "guidance_cut"
     GUIDANCE_RAISE = "guidance_raise"  # only to see that two articles contradict each other
     SHARE_OFFERING = "share_offering"
@@ -75,6 +77,8 @@ class Status(str, Enum):
 
 @dataclass(frozen=True)
 class Event:
+    """One event read from a headline."""
+
     type: EventType
     article_id: int
     published_at: datetime
@@ -184,6 +188,7 @@ def names_of(symbol: str) -> tuple[str, ...]:
 
 
 def _named(symbol: str, text: str) -> bool:
+    """True if the text names the company."""
     for other in NOT_THIS.get(symbol, ()):
         text = re.sub(re.escape(other), " ", text, flags=re.IGNORECASE)
     if len(symbol) >= 2 and re.search(rf"(?:\(|: ?|\$){re.escape(symbol)}\b", text):

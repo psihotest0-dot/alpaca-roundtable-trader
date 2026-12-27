@@ -36,6 +36,8 @@ _NOT_YET_SENT = (OrderStatus.CREATED, OrderStatus.RISK_APPROVED, OrderStatus.SUB
 
 @dataclass
 class OrderReconciliation:
+    """What a refresh of the orders found."""
+
     checked: int = 0
     changed: int = 0  # status or filled quantity differs from what the database had
     never_sent: list[str] = field(default_factory=list)
@@ -113,6 +115,7 @@ def _listed_orders(broker: Any, orders: list[BrokerOrder]) -> dict[str, Any]:
 def _handle_unknown_order(
     order: BrokerOrder, order_repo: Any, report: OrderReconciliation, now: dt.datetime
 ) -> None:
+    """Decides about an order the broker does not know: never sent, or to be looked at."""
     updated = order.updated_at
     if updated.tzinfo is None:
         updated = updated.replace(tzinfo=dt.timezone.utc)

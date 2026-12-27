@@ -42,14 +42,17 @@ _TYPE = {
 
 
 def map_status(value: Any) -> OrderStatus:
+    """Our status for Alpaca's; an unknown one needs reconciliation."""
     return _STATUS.get(enum_text(value), OrderStatus.UNKNOWN_REQUIRES_RECONCILIATION)
 
 
 def map_side(value: Any) -> OrderSide:
+    """BUY for "buy", else SELL."""
     return OrderSide.BUY if enum_text(value) == "buy" else OrderSide.SELL
 
 
 def map_type(value: Any) -> OrderType:
+    """Our type for Alpaca's; ValueError for an unknown one."""
     try:
         return _TYPE[enum_text(value)]
     except KeyError:
@@ -57,6 +60,7 @@ def map_type(value: Any) -> OrderType:
 
 
 def _decimal(value: Any) -> Optional[Decimal]:
+    """A Decimal, or None for nothing."""
     return None if value is None or value == "" else Decimal(str(value))
 
 

@@ -115,6 +115,8 @@ class Placed:
 
 @dataclass
 class Placement:
+    """The signals that can be measured, and how many cannot yet."""
+
     ready: list[Placed]  # the whole session is behind them
     waiting: int = 0  # the session has not passed, or the store does not reach that far yet
     no_start: int = 0  # the stock has no bar at the start
@@ -144,6 +146,8 @@ class Difference:
 
 @dataclass(frozen=True)
 class Look:
+    """The numbers of one look."""
+
     session: Difference
     first_half: float
     second_half: float
@@ -153,6 +157,8 @@ class Look:
 
 @dataclass(frozen=True)
 class YardstickJudgement:
+    """The verdict on question C or D, and its counts."""
+
     question: str
     sample: Sample
     looks_before: int
@@ -172,6 +178,7 @@ class YardstickJudgement:
 
 
 def _facts_by_signal(audit: AuditRepository, now: datetime) -> dict[str, list[dict[str, Any]]]:
+    """The facts recorded for each signal, in the order they were written."""
     out: dict[str, list[dict[str, Any]]] = {}
     for _, details in audit.events(FACTS_EVENT, START, now + timedelta(days=1)):
         out.setdefault(str(details.get("signal_id")), []).append(details)
@@ -193,6 +200,7 @@ def read_sample(
     audit: AuditRepository,
     now: datetime,
 ) -> Sample:
+    """The current period's signals, with the facts recorded at their questions."""
     everything = collect(session_factory, oracle_repo)
     mapping, current, ordered = assign_periods(everything)
     in_period = {k: e for k, e in everything.items() if current is None or mapping[k] == current}
@@ -313,6 +321,7 @@ def clustered(moves: Floats, taken: Flags, other: Flags, days: Sequence[date]) -
 
 
 def _look(yardstick: Yardstick, placed: Sequence[Placed], question: str) -> Look:
+    """Measures the two groups over the next session, its halves and the random control."""
     ordered = sorted(placed, key=lambda p: (p.first, p.asked.signal_id))
     days = [p.day for p in ordered]
     taken = np.array([p.asked.model_takes for p in ordered], dtype=bool)
@@ -368,6 +377,7 @@ def _judge(
     audit: AuditRepository,
     now: datetime,
 ) -> YardstickJudgement:
+    """Judges one question when its time has come; a look is journalled."""
     looks = _looks_taken(audit, sample.key, question, now)
     asked, unknown = sample.asked, 0
     if question == QUESTION_C:
@@ -458,6 +468,7 @@ def _judge(
 
 
 def _finite(value: float) -> Optional[float]:
+    """The number, or None for NaN and infinity."""
     return value if math.isfinite(value) else None
 
 
@@ -482,6 +493,7 @@ def judge_yardstick(
 
 
 def _say(name: str, d: Difference, sides: tuple[str, str]) -> str:
+    """One difference between two groups, as a line."""
     return (
         f"  {name}: {sides[0]} {percent(d.taken_mean)}, {sides[1]} {percent(d.other_mean)}; "
         f"difference {percent(d.edge)}, t by day {d.t:.1f}"
@@ -489,6 +501,7 @@ def _say(name: str, d: Difference, sides: tuple[str, str]) -> str:
 
 
 def _format_look(j: YardstickJudgement, sides: tuple[str, str]) -> list[str]:
+    """The look as lines; none if there was none."""
     if j.look is None:
         return []
     look = j.look
@@ -506,6 +519,7 @@ def _format_look(j: YardstickJudgement, sides: tuple[str, str]) -> list[str]:
 
 
 def format_rule_question(j: YardstickJudgement) -> str:
+    """Question C as text."""
     s = j.sample
     known = [a for a in s.asked if a.rule_takes is not None]
     agree = sum(1 for a in known if a.model_takes == a.rule_takes)
@@ -527,6 +541,7 @@ def format_rule_question(j: YardstickJudgement) -> str:
 
 
 def format_near_move(j: YardstickJudgement) -> str:
+    """Question D as text."""
     lines = [
         "Question D: does the model know anything about the next session? (docs section 5.7; "
         "information, not profit)",

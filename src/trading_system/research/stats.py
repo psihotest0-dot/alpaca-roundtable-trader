@@ -13,6 +13,8 @@ import numpy as np
 
 @dataclass(frozen=True)
 class HacMean:
+    """A mean with a standard error that allows for overlapping windows."""
+
     mean: float
     se: float
     t: float

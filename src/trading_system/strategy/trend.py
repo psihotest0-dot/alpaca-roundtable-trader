@@ -1,3 +1,5 @@
+"""The live strategy's indicators and its signals."""
+
 import pandas as pd
 from typing import Dict, List
 from datetime import datetime

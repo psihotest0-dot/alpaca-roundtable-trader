@@ -4,7 +4,7 @@ Automated trading system for US stocks using Alpaca for market data and paper tr
 
 ## Status
 
-Under active development and **paper-only**. The trading loop runs against Alpaca's paper account: data, strategy, the optional Oracle, risk, bracket orders with a protection check, reconciliation and a daily loss guard, all covered by tests. The first signal on live data (2026-11-03) broke at the risk step and was fixed; a signal followed through to a simulated order has not been observed yet. No strategy has shown a positive expectancy on 180 days of history, so nothing here is ready for real money. The Oracle is an interface (`APPROVE` / `VETO` / `HOLD`); no real model is connected, and `ORACLE_PROVIDER=null` lets every signal through. Where things stand and what comes next: [`docs/action-plan.md`](docs/action-plan.md). Why: [`docs/analysis-and-update-plan.md`](docs/analysis-and-update-plan.md). Decisions: [`docs/decisions.md`](docs/decisions.md).
+Under active development and **paper-only**. The trading loop runs against Alpaca's paper account: data, strategy, the optional Oracle, risk, bracket orders with a protection check, reconciliation and a daily loss guard, all covered by tests. Beside the dry-run loop, two trials place real paper orders in accounts of their own since November 2026: whole shares ([`docs/paper-third-account.md`](docs/paper-third-account.md)) and fractions of a share ([`docs/fractional-paper-trial.md`](docs/fractional-paper-trial.md)). No strategy has shown a positive expectancy on 180 days of history, so nothing here is ready for real money. The Oracle is an interface (`APPROVE` / `VETO` / `HOLD`); a model behind the owner's own backend answers it, its word counts in the two trials and is only recorded in the dry run, and `ORACLE_PROVIDER=null` lets every signal through. Where things stand and what comes next: [`docs/action-plan.md`](docs/action-plan.md). Why: [`docs/analysis-and-update-plan.md`](docs/analysis-and-update-plan.md). Decisions: [`docs/decisions.md`](docs/decisions.md).
 
 ## Installation (Clean Install)
 
@@ -78,6 +78,15 @@ poetry run ruff check .
 poetry run mypy src
 poetry run pytest
 ```
+
+Every function and class has a docstring that says what it does, and [`docs/functions.md`](docs/functions.md)
+lists them all, file by file. The list is made from the code. After a change of a function run
+
+```bash
+python tools/functions.py
+```
+
+and commit the file with the change; a test fails while the list is old or a docstring is missing.
 
 A paid second review of the whole code by DeepSeek, in themed groups, with the facts of this bot
 sent first, is in [`tools/deepseek_review/`](tools/deepseek_review/README.md). It is run on request,

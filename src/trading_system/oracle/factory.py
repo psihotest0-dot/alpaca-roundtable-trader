@@ -1,3 +1,5 @@
+"""Builds the Oracle the settings ask for."""
+
 from typing import Optional
 
 from trading_system.config import Settings

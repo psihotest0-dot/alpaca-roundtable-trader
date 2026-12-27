@@ -153,6 +153,7 @@ CRYPTO_SIGNALS: dict[str, Signal] = {
 
 
 def development_note() -> str:
+    """What a reader must know about the crypto data."""
     return (
         f"Development part only: the hold-out from {HOLDOUT_START} is not loaded. Seven coins that "
         "still trade on Alpaca today (survivorship), strongly correlated with each other; about "

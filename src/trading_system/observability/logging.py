@@ -1,3 +1,5 @@
+"""The log as JSON lines, with the secrets taken out."""
+
 import json
 import logging
 import logging.handlers
@@ -24,6 +26,7 @@ class SensitiveDataRedactor:
 
     @classmethod
     def redact(cls, data: Any) -> Any:
+        """The same data with every secret replaced."""
         if isinstance(data, dict):
             return {k: cls._redact_value(k, v) for k, v in data.items()}
         elif isinstance(data, list):
@@ -34,6 +37,7 @@ class SensitiveDataRedactor:
 
     @classmethod
     def _redact_value(cls, key: str, value: Any) -> Any:
+        """Hides the whole value if its name sounds secret."""
         key_lower = str(key).lower()
         if (
             any(sensitive_key in key_lower for sensitive_key in cls.SENSITIVE_KEYS)
@@ -45,6 +49,7 @@ class SensitiveDataRedactor:
 
     @classmethod
     def _redact_string(cls, text: str) -> str:
+        """Hides the parts of a text that look like a secret."""
         redacted_text = text
         for pattern in cls.SENSITIVE_PATTERNS:
             redacted_text = pattern.sub("***REDACTED***", redacted_text)
@@ -58,6 +63,7 @@ class JSONFormatter(logging.Formatter):
     """
 
     def format(self, record: logging.LogRecord) -> str:
+        """The record as one line of JSON."""
         # Standard fields from LogRecord
         log_data: Dict[str, Any] = {
             "timestamp": datetime.fromtimestamp(record.created).astimezone().isoformat(),
@@ -108,6 +114,7 @@ def setup_json_logger(
     max_bytes: int = LOG_MAX_BYTES,
     backup_count: int = LOG_BACKUP_COUNT,
 ) -> logging.Logger:
+    """Gives the logger one JSON handler for the console and, if asked, one for a rotated file."""
     logger = logging.getLogger(name)
     logger.setLevel(level)
 

@@ -1,3 +1,5 @@
+"""The bot's alerts: a CRITICAL log line and a counter for Prometheus."""
+
 import logging
 from abc import ABC, abstractmethod
 
@@ -23,5 +25,6 @@ class LoggingAlertManager(AlertManager):
         self.logger = logger
 
     def send_alert(self, title: str, message: str) -> None:
+        """Logs the alert and counts it."""
         metrics.alert_raised()
         self.logger.critical(f"ALERT: {title} - {message}", extra={"component": "AlertManager"})

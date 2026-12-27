@@ -24,12 +24,15 @@ logger = logging.getLogger(__name__)
 
 
 class RecordingOracle:
+    """Keeps every answer, and gives a final one again without asking."""
+
     def __init__(self, provider: OracleProvider, repository: OracleDecisionRepository) -> None:
         self.provider = provider
         self.repository = repository
         self.name = provider.name
 
     def evaluate(self, request: OracleRequest) -> OracleDecision:
+        """The recorded final answer, or a new one, which is recorded."""
         signal_id = request.signal.signal_id or ""
         cached = self._final_decision(signal_id)
         if cached is not None:
@@ -63,6 +66,7 @@ class RecordingOracle:
         return decision
 
     def _final_decision(self, signal_id: str) -> OracleDecision | None:
+        """The recorded final answer; None also when the record cannot be read."""
         try:
             return self.repository.final_decision_for(signal_id)
         except Exception as e:  # a cache miss is safe: it only means asking again

@@ -29,6 +29,8 @@ SAME_MOMENT = timedelta(milliseconds=5)
 
 @dataclass
 class Report:
+    """The numbers of the trial, read from its journal."""
+
     trading_days: int = 0
     passes: int = 0
     crashed_passes: int = 0
@@ -70,9 +72,11 @@ class Report:
 
     @property
     def enough(self) -> bool:
+        """True once there are enough trading days and entries for a verdict."""
         return self.trading_days >= MIN_TRADING_DAYS and self.entries >= MIN_ENTRIES
 
     def failures(self) -> list[str]:
+        """The criteria that were broken, in words."""
         out = []
         if self.late_gaps:
             out.append(
@@ -108,12 +112,14 @@ class Report:
 
 
 def _opening_grace(start: datetime) -> bool:
+    """True in the first minutes after the opening bell."""
     local = start.astimezone(NEW_YORK)
     opened = local.replace(hour=9, minute=30, second=0, microsecond=0)
     return opened <= local <= opened + OPENING_GRACE
 
 
 def _through(refusal: dict[str, Any]) -> bool:
+    """True if Alpaca refused because the price was already through the stop."""
     return PRICE_THROUGH_STOP in str(refusal.get("message", ""))
 
 
@@ -137,6 +143,7 @@ def _lowered(entries: list[Any], stops: list[Any]) -> int:
 
 
 def build(audit: Any, now: datetime) -> Report:
+    """Reads the journal into a Report."""
     end = now + timedelta(days=1)
 
     def events(name: str) -> list[tuple[datetime, dict[str, Any]]]:
@@ -237,10 +244,12 @@ def build(audit: Any, now: datetime) -> Report:
 
 
 def _avg(values: list[float]) -> str:
+    """The average as text, "n/a" for nothing."""
     return f"{mean(values):+.3f} %" if values else "n/a"
 
 
 def format_report(r: Report) -> str:
+    """The report as text, with the verdict."""
     lines = [
         "Fractional paper trial (docs/fractional-paper-trial.md): an operational test, not a test of profit.",
         *(

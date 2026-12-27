@@ -53,4 +53,6 @@ class OracleProvider(Protocol):
 
     name: str
 
-    def evaluate(self, request: OracleRequest) -> OracleDecision: ...
+    def evaluate(self, request: OracleRequest) -> OracleDecision:
+        """The opinion on one signal; a provider does not raise."""
+        ...

@@ -53,6 +53,8 @@ _HTF_MARGIN = 1e-3
 
 
 class EmaCrossoverConfig(BaseModel):
+    """The numbers of the original bot's crossover strategy."""
+
     strategy_version: str
     short_window: int = Field(gt=0)
     long_window: int = Field(gt=0)
@@ -89,6 +91,8 @@ STRICT_EMA_CROSSOVER_5PCT = STRICT_EMA_CROSSOVER.model_copy(
 
 
 class EmaCrossoverStrategy(BaseStrategy):
+    """The crossover with a pullback of the original bot (Money_bot)."""
+
     name = "ema_crossover"
 
     # The hourly EMA 200 needs 200 hourly bars (`min_periods`); the stored bars hold about 5 per
@@ -106,6 +110,7 @@ class EmaCrossoverStrategy(BaseStrategy):
 
     @property
     def version(self) -> str:
+        """The version from its settings."""
         return self.config.strategy_version
 
     def _indicators(self, bars: pd.DataFrame) -> pd.DataFrame:
@@ -132,6 +137,7 @@ class EmaCrossoverStrategy(BaseStrategy):
         return out
 
     def _htf_ema(self, hourly: pd.DataFrame) -> pd.Series:
+        """The hourly trend line; empty until there are enough bars."""
         period = self.config.htf_ema_period
         return hourly["close"].ewm(span=period, min_periods=period, adjust=False).mean()
 
@@ -141,6 +147,7 @@ class EmaCrossoverStrategy(BaseStrategy):
         data_1h: Dict[str, pd.DataFrame],
         eval_time: datetime,
     ) -> List[StrategySignal]:
+        """The signals of the bar that closed before `eval_time`."""
         config = self.config
         signals: List[StrategySignal] = []
         for symbol, bars in data_15m.items():

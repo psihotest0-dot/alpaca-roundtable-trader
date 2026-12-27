@@ -27,6 +27,8 @@ logger = logging.getLogger(__name__)
 
 
 class SignalQuestion(TradingCycle):
+    """Asks the Oracle about a signal by the live loop's rules, for a loop of another kind."""
+
     def __init__(
         self,
         *,
@@ -96,7 +98,9 @@ class SignalQuestion(TradingCycle):
     # It is never run as a loop.
 
     def run_entries(self, now: datetime, expected_bar_start: datetime) -> EntriesReport:
+        """Not supported: this class only asks."""
         raise NotImplementedError("SignalQuestion only asks; it looks for no entries.")
 
     def run_housekeeping(self, now: datetime) -> None:
+        """Not supported: this class only asks."""
         raise NotImplementedError("SignalQuestion only asks; it keeps no positions.")

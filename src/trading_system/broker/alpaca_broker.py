@@ -1,3 +1,5 @@
+"""The bot's door to Alpaca's trading API; paper accounts only."""
+
 import logging
 import datetime
 from collections.abc import Sequence
@@ -18,6 +20,8 @@ _ORDERS_LIMIT = 500
 
 
 class AlpacaBroker:
+    """Alpaca's trading client with timeouts; reads are tried again, orders are sent once."""
+
     def __init__(self, settings: Settings) -> None:
         if not settings.is_paper:
             raise ValueError("Live trading is not supported. IS_PAPER must be True.")
@@ -27,14 +31,17 @@ class AlpacaBroker:
 
     @retry_read_request()
     def get_clock(self) -> Any:
+        """The market clock: open or closed, and the next change."""
         return self.client.get_clock()
 
     @retry_read_request()
     def get_account(self) -> Any:
+        """The account: equity, cash, buying power."""
         return self.client.get_account()
 
     @retry_read_request()
     def get_positions(self) -> Any:
+        """All open positions."""
         return self.client.get_all_positions()
 
     @retry_read_request()
@@ -129,32 +136,38 @@ class AlpacaBroker:
 
     @retry_read_request()
     def get_order_by_id(self, order_id: str) -> Any:
+        """One order by Alpaca's id."""
         return self.client.get_order_by_id(order_id=order_id)
 
     @retry_read_request()
     def get_order_by_client_id(self, client_order_id: str) -> Any:
+        """One order by our own id."""
         return self.client.get_order_by_client_id(client_id=client_order_id)
 
     @retry_read_request()
     def get_asset(self, symbol: str) -> Any:
+        """What Alpaca knows of a symbol: tradable, fractionable, the price step."""
         return self.client.get_asset(symbol_or_asset_id=symbol)
 
     @retry_read_request()
     def get_calendar(
         self, start: "datetime.date | None" = None, end: "datetime.date | None" = None
     ) -> Any:
+        """The trading days and their hours between two dates."""
         from alpaca.trading.requests import GetCalendarRequest
 
         req = GetCalendarRequest(start=start, end=end)
         return self.client.get_calendar(filters=req)
 
     def submit_order(self, order_data: Any) -> Any:
+        """Sends an order to Alpaca."""
         logger.info("Initiating Alpaca order submission")
         result = self.client.submit_order(order_data=order_data)
         logger.info("Successfully completed Alpaca order submission")
         return result
 
     def cancel_order_by_id(self, order_id: str) -> None:
+        """Asks Alpaca to cancel an order."""
         logger.info(f"Initiating Alpaca order cancellation for order_id={order_id}")
         self.client.cancel_order_by_id(order_id=order_id)
         logger.info(f"Successfully completed Alpaca order cancellation for order_id={order_id}")

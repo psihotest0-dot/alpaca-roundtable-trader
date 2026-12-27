@@ -116,12 +116,16 @@ def next_weekdays(day: date, count: int) -> list[date]:
 
 @dataclass(frozen=True)
 class EarningsInfo:
+    """Whether a company reports within two sessions, and whether that is known."""
+
     known: bool  # all three days were read
     in_2_sessions: Optional[bool]  # True on any hit; False only when known; else None
     dates: list[dict[str, str]] = field(default_factory=list)  # [{"date": ..., "timing": ...}]
 
 
 class EarningsCalendar:
+    """The earnings dates of each day, read once and kept in a small file."""
+
     def __init__(
         self,
         cache_path: Path,
@@ -137,6 +141,7 @@ class EarningsCalendar:
     # ------------------------------------------------------------------ cache file
 
     def _load(self) -> dict[str, Any]:
+        """The kept days; empty if the file is missing or broken."""
         try:
             data = json.loads(self.cache_path.read_text(encoding="utf-8"))
             return data if isinstance(data, dict) else {}
@@ -144,6 +149,7 @@ class EarningsCalendar:
             return {}
 
     def _save(self, cache: dict[str, Any], today: date) -> None:
+        """Keeps the days, without those over two weeks old; a failure is only logged."""
         # Days long gone are dropped so that the file stays small; written to a temporary file and
         # moved into place so that another container never reads half a file.
         keep = (today - timedelta(days=14)).isoformat()

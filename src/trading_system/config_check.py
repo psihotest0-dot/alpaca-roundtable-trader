@@ -21,15 +21,19 @@ READ_BY_COMPOSE = {"BACKUP_KEEP", "BACKUP_INTERVAL_SECONDS"}
 
 @dataclass
 class ConfigReport:
+    """What is wrong with the settings, and what is only worth a look."""
+
     errors: list[str] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
 
     @property
     def valid(self) -> bool:
+        """True if nothing is wrong."""
         return not self.errors
 
 
 def known_names() -> set[str]:
+    """Every name the settings or compose.yaml read."""
     return {name.upper() for name in Settings.model_fields} | READ_BY_COMPOSE
 
 
@@ -86,6 +90,7 @@ def oracle_warnings(settings: Settings) -> list[str]:
 
 
 def earnings_warnings(settings: Settings) -> list[str]:
+    """A warning if the signal context is on without a key for the earnings dates."""
     if not settings.signal_context_enabled or settings.finnhub_api_key.get_secret_value().strip():
         return []
     return [
@@ -95,6 +100,7 @@ def earnings_warnings(settings: Settings) -> list[str]:
 
 
 def check_config(env_file: str = ".env") -> ConfigReport:
+    """Reads the settings as the bot would and names every problem, never the value."""
     report = ConfigReport(warnings=unknown_key_warnings(env_file))
     try:
         settings = Settings(_env_file=env_file)

@@ -1,3 +1,5 @@
+"""Judges the loop from its heartbeat file."""
+
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any, Optional
@@ -8,11 +10,14 @@ from typing import Any, Optional
 
 @dataclass(frozen=True)
 class Verdict:
+    """Healthy or not, and why."""
+
     healthy: bool
     reasons: list[str] = field(default_factory=list)
 
 
 def _moment(value: Any) -> Optional[datetime]:
+    """The time written in the file, or None."""
     if not value:
         return None
     try:

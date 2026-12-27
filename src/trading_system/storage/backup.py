@@ -52,6 +52,8 @@ class BackupError(RuntimeError):
 
 @dataclass(frozen=True)
 class BackupResult:
+    """The archive that was written, and what was removed."""
+
     path: Path
     size_bytes: int
     removed: list[Path] = field(default_factory=list)

@@ -30,6 +30,8 @@ TOLERANCE = Decimal("0.005")
 
 @dataclass(frozen=True)
 class DayComparison:
+    """One day's equity, Alpaca's and ours."""
+
     day: date
     alpaca: Decimal
     journal: Decimal
@@ -44,6 +46,8 @@ class DayComparison:
 
 @dataclass(frozen=True)
 class EquityCheck:
+    """The days compared, the missing ones and the tolerance."""
+
     compared: list[DayComparison]
     missing_days: list[date]  # Alpaca has the day, the journal has not, and the journal had begun
     before_journal: int  # days older than the journal's first entry
@@ -51,6 +55,7 @@ class EquityCheck:
 
     @property
     def differing(self) -> list[DayComparison]:
+        """The days that differ by more than the tolerance."""
         return [c for c in self.compared if abs(c.difference) > self.tolerance]
 
     @property
@@ -84,6 +89,7 @@ def compare_equity(
     journal: dict[date, Decimal],
     tolerance: Decimal = TOLERANCE,
 ) -> EquityCheck:
+    """Compares the days both have; days before our journal began are only counted."""
     began: Optional[date] = min(journal) if journal else None
     compared: list[DayComparison] = []
     missing: list[date] = []
@@ -99,6 +105,7 @@ def compare_equity(
 
 
 def format_equity_check(check: EquityCheck) -> str:
+    """The comparison as text."""
     lines = ["Equity: our journal against Alpaca's end-of-day history"]
     for c in check.compared:
         flag = "   <-- DIFFERS" if abs(c.difference) > check.tolerance else ""

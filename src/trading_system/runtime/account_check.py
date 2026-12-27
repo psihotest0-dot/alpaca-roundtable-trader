@@ -18,6 +18,8 @@ from trading_system.runtime.reconciliation import OrderReconciliation, reconcile
 
 @dataclass
 class AccountCheck:
+    """The account against our records, at one moment."""
+
     orders: OrderReconciliation = field(default_factory=OrderReconciliation)
     positions: int = 0
     open_orders: int = 0
@@ -43,12 +45,14 @@ class AccountCheck:
 
     @property
     def ok(self) -> bool:
+        """True if there is no reason not to trade."""
         return not self.problems
 
 
 def check_account(
     broker: Any, execution: Any, order_repo: Any, now: dt.datetime | None = None
 ) -> AccountCheck:
+    """Refreshes our orders, reads the account and finds what does not agree."""
     check = AccountCheck()
     try:
         check.orders = reconcile_orders(broker, execution, order_repo, now)
@@ -68,6 +72,7 @@ def check_account(
 
 
 def format_account_check(check: AccountCheck) -> str:
+    """The check as text."""
     lines = [
         f"Orders refreshed from the broker: {check.orders.checked} checked, "
         f"{check.orders.changed} changed, {len(check.orders.never_sent)} found never sent",

@@ -1,3 +1,5 @@
+"""The market data from Alpaca, in the one shape of data/bars.py."""
+
 import logging
 import time
 from datetime import datetime, timedelta, timezone

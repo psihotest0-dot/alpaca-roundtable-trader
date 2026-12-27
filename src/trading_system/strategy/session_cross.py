@@ -55,11 +55,13 @@ def _instants(frame: pd.DataFrame) -> pd.DatetimeIndex:
 
 
 def session_mask_15m(instants: pd.DatetimeIndex) -> np.ndarray:
+    """True for the 15-minute bars of the regular session."""
     minutes = _minutes(instants)
     return (minutes >= SESSION_OPEN) & (minutes < SESSION_CLOSE)
 
 
 def session_mask_1h(instants: pd.DatetimeIndex) -> np.ndarray:
+    """True for the hourly bars of the regular session."""
     minutes = _minutes(instants)
     return (minutes >= FIRST_HOURLY_START) & (minutes < SESSION_CLOSE)
 
@@ -67,6 +69,7 @@ def session_mask_1h(instants: pd.DatetimeIndex) -> np.ndarray:
 def _in_session(
     frame: pd.DataFrame, mask_of: Callable[[pd.DatetimeIndex], np.ndarray]
 ) -> pd.DataFrame:
+    """The bars of the regular session only."""
     if frame.empty:
         return frame
     canonical = normalize_bars(frame)
@@ -74,6 +77,8 @@ def _in_session(
 
 
 class SessionTrendCrossStrategy(BaseStrategy):
+    """The live strategy over regular-session bars only, optionally without the first minutes."""
+
     def __init__(
         self,
         name: str,
@@ -92,6 +97,7 @@ class SessionTrendCrossStrategy(BaseStrategy):
 
     @property
     def version(self) -> str:
+        """The version, with the rule in it."""
         return self.config.strategy_version
 
     def generate_signals(
@@ -100,6 +106,7 @@ class SessionTrendCrossStrategy(BaseStrategy):
         data_1h: Dict[str, pd.DataFrame],
         eval_time: datetime,
     ) -> List[StrategySignal]:
+        """The live strategy's signals over the cleaned bars, without those that start too early."""
         clean_15m = {s: _in_session(df, session_mask_15m) for s, df in data_15m.items()}
         clean_1h = {s: _in_session(df, session_mask_1h) for s, df in data_1h.items()}
         signals = generate_signals(clean_15m, clean_1h, self.config, eval_time)
@@ -110,6 +117,7 @@ class SessionTrendCrossStrategy(BaseStrategy):
 
     @staticmethod
     def _starts_late_enough(signal: StrategySignal, earliest: int) -> bool:
+        """True if the signal's bar starts late enough in the session."""
         start = pd.DatetimeIndex([pd.Timestamp(signal.closed_bar_timestamp)])
         start = start.tz_localize("UTC") if start.tz is None else start
         return bool(_minutes(start)[0] >= earliest)

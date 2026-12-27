@@ -40,6 +40,7 @@ def build_oracle_request(
     context: dict[str, Any],
     news: Sequence[OracleNews] = (),
 ) -> OracleRequest:
+    """The question about a signal: indicators, the last bars, the account and the news."""
     m15 = calculate_indicators(normalize_bars(bars_15m), config)
     h1 = calculate_indicators(normalize_bars(bars_1h), config, is_htf=True)
 

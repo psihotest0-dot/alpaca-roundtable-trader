@@ -42,6 +42,7 @@ SECOND_LOOK_T = 3.0
 def _pairs(
     signals: list[SignalToPlay], bars: MarketBarRepository, settings: Any
 ) -> tuple[list[Pair], int, Played]:
+    """The same signals played with the live exit and with the trailing stop."""
     base = play_out(signals, bars, settings, one_at_a_time=True)
     taken = {t.signal_id for t in base.trades}
     candidate = play_out(
@@ -73,6 +74,7 @@ def judge_trailing_exit(
 
 
 def format_trailing_exit(j: AtrJudgement) -> str:
+    """The trailing stop's judgement as text."""
     return format_paired_exit(
         j,
         f"The trailing stop candidate ({TRAILING_CANDIDATE}: the live stop trailing "

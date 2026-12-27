@@ -36,6 +36,8 @@ MARKET_AVERAGE_DAYS = 200
 
 @dataclass(frozen=True)
 class Panel:
+    """Daily bars of many stocks side by side, with the market next to them."""
+
     open: pd.DataFrame
     close: pd.DataFrame
     log_return: pd.DataFrame  # close to close; missing where unknown or an artifact
@@ -47,10 +49,12 @@ class Panel:
 
     @property
     def dates(self) -> pd.DatetimeIndex:
+        """The days."""
         return pd.DatetimeIndex(self.close.index)
 
     @property
     def symbols(self) -> list[str]:
+        """The stocks."""
         return [str(s) for s in self.close.columns]
 
 

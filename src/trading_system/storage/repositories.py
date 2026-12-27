@@ -56,6 +56,8 @@ _FINAL_STATUSES = (
 
 
 class SignalRepository:
+    """Keeps the signals, once each."""
+
     def __init__(self, session_factory: SessionFactory):
         self._session_factory = session_factory
 
@@ -110,6 +112,7 @@ class AuditRepository:
     def record(
         self, event_type: str, details: dict[str, Any], *, when: Optional[datetime] = None
     ) -> None:
+        """Writes one event to the journal."""
         with self._session_factory.begin() as session:
             session.add(
                 AuditEventModel(
@@ -148,6 +151,8 @@ class AuditRepository:
 
 
 class OrderRepository:
+    """Keeps the order intents, the orders and their fills."""
+
     def __init__(self, session_factory: SessionFactory):
         self._session_factory = session_factory
 
@@ -264,6 +269,7 @@ class OracleDecisionRepository:
         self._session_factory = session_factory
 
     def save(self, decision: OracleDecision) -> None:
+        """Keeps one answer."""
         model = OracleDecisionModel(
             signal_id=decision.signal_id,
             verdict=decision.verdict,
@@ -336,6 +342,7 @@ class OracleDecisionRepository:
 
     @staticmethod
     def _decision(row: OracleDecisionModel) -> OracleDecision:
+        """The row as a decision, its time in UTC."""
         moment = cast(datetime, row.decision_timestamp)
         if moment.tzinfo is None:  # SQLite hands back naive datetimes; they were stored as UTC
             moment = moment.replace(tzinfo=timezone.utc)
@@ -504,11 +511,14 @@ def _optional(value: Any) -> Optional[float]:
 
 
 def _optional_int(value: Any) -> Optional[int]:
+    """The value as a whole number, or None."""
     number = _optional(value)
     return None if number is None else int(number)
 
 
 class StateRepository:
+    """Keeps the one row of runtime state."""
+
     def __init__(self, session_factory: SessionFactory):
         self._session_factory = session_factory
 
@@ -531,6 +541,7 @@ class StateRepository:
         return state
 
     def save_state(self, state: TradingState) -> None:
+        """Writes the state over the old one."""
         with self._session_factory.begin() as session:
             model = session.get(RuntimeStateModel, _STATE_ROW_ID)
             if model is None:
@@ -557,6 +568,7 @@ class StateRepository:
             model.daily_equity_date = equity_date  # type: ignore
 
     def _read(self) -> Optional[TradingState]:
+        """The state, or None before the first run."""
         with self._session_factory.begin() as session:
             model = session.get(RuntimeStateModel, _STATE_ROW_ID)
             if model is None:

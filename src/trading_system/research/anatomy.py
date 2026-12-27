@@ -44,18 +44,22 @@ class Trade:
 
     @property
     def log_return(self) -> float:
+        """The trade's return as a logarithm."""
         return math.log(self.exit_price / self.entry_price)
 
     @property
     def entry_day(self) -> date:
+        """The New York day of the entry."""
         return self.entry_time.astimezone(MARKET_TZ).date()
 
     @property
     def group(self) -> str:
+        """The stock's group, "other" if unknown."""
         return str(self.context.get("group", "other"))
 
     @property
     def hold_hours(self) -> float:
+        """How long it was held, in hours."""
         return (self.exit_time - self.entry_time).total_seconds() / 3600
 
 
@@ -95,11 +99,13 @@ def pair_round_trips(fills: Iterable[Mapping[str, Any]]) -> list[dict[str, Any]]
 
 
 def _vwap(rows: Sequence[Mapping[str, Any]]) -> float:
+    """The average price of the fills, by quantity."""
     quantity = sum(float(r["qty"]) for r in rows)
     return sum(float(r["price"]) * float(r["qty"]) for r in rows) / quantity
 
 
 def _instant(value: Any) -> datetime:
+    """The time in UTC, as a datetime."""
     stamp = pd.Timestamp(value)
     stamp = stamp.tz_localize("UTC") if stamp.tzinfo is None else stamp.tz_convert("UTC")
     moment: datetime = stamp.to_pydatetime()
@@ -212,12 +218,14 @@ def columns(trades: Sequence[Trade], daily: Optional[Mapping[str, pd.DataFrame]]
 
 
 def describe_atr(c: Columns) -> str:
+    """The average result in ATRs, as text."""
     if c.mean_r_atr is None:
         return f"no ATR on record (0 of {c.trades} trades)"
     return f"{c.mean_r_atr:+.3f} over {c.atr_trades} of {c.trades} trades"
 
 
 def describe_legs(c: Columns) -> str:
+    """What the nights and the days brought, as text."""
     if c.mean_nights_pct is None or c.mean_days_pct is None:
         return f"no daily bars for any of the {c.trades} trades"
     return (
@@ -252,6 +260,8 @@ SPLITS: dict[str, Callable[[Trade], Optional[bool]]] = {
 
 @dataclass(frozen=True)
 class SplitResult:
+    """The trades split in two, and whether the sides differ."""
+
     name: str
     n_true: int
     n_false: int
@@ -263,6 +273,7 @@ class SplitResult:
 
 
 def _daily_means(trades: Iterable[Trade]) -> dict[date, float]:
+    """The mean result of each entry day, in planned risks."""
     by_day: dict[date, list[float]] = {}
     for trade in trades:
         value = r_plan(trade)
@@ -272,6 +283,7 @@ def _daily_means(trades: Iterable[Trade]) -> dict[date, float]:
 
 
 def _welch(a: Sequence[float], b: Sequence[float]) -> float:
+    """Welch's t of two samples; NaN if it cannot be computed."""
     if len(a) < 2 or len(b) < 2:
         return float("nan")
     va = sum((x - mean(a)) ** 2 for x in a) / (len(a) - 1)
@@ -281,6 +293,7 @@ def _welch(a: Sequence[float], b: Sequence[float]) -> float:
 
 
 def _side_mean(trades: Iterable[Trade]) -> Optional[float]:
+    """The mean result of these trades, in planned risks; None if no plan is known."""
     values = [v for v in (r_plan(t) for t in trades) if v is not None]
     return mean(values) if values else None
 
@@ -329,6 +342,8 @@ def run_split(name: str, trades: Sequence[Trade]) -> SplitResult:
 
 @dataclass
 class Report:
+    """The closed trades to describe, how many are open, how many entries filled, the daily bars."""
+
     trades: list[Trade]
     open_trades: int = 0
     entries_filled: int = 0
@@ -336,10 +351,12 @@ class Report:
 
 
 def _share(count: int, total: int) -> str:
+    """The count as a share of the total; "-" for nothing."""
     return f"{count / total * 100:.0f} %" if total else "-"
 
 
 def _median(values: Sequence[float]) -> str:
+    """The median as text; "-" for nothing."""
     return f"{float(pd.Series(list(values)).median()):.1f}" if values else "-"
 
 

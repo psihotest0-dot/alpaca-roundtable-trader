@@ -218,6 +218,7 @@ def entries_pass(
 
 @_safely
 def alert_raised() -> None:
+    """Counts one alert of the loop."""
     LOOP_ALERTS.inc()
 
 

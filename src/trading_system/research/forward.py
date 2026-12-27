@@ -91,14 +91,17 @@ MIN_RANKED = 50
 
 
 def close_time(day: date) -> datetime:
+    """The regular close of the day, in UTC."""
     return datetime.combine(day, time(16, 0), tzinfo=MARKET_TZ).astimezone(timezone.utc)
 
 
 def open_time(day: date) -> datetime:
+    """The regular open of the day, in UTC."""
     return datetime.combine(day, time(9, 30), tzinfo=MARKET_TZ).astimezone(timezone.utc)
 
 
 def next_weekday(day: date) -> date:
+    """The next day that is not a Saturday or a Sunday."""
     following = day + timedelta(days=1)
     while following.weekday() >= 5:
         following += timedelta(days=1)
@@ -151,12 +154,15 @@ def picks_on(panel: Panel, signal: str, day: date) -> list[str]:
 
 @dataclass
 class RecordResult:
+    """What a run of `forward-record` wrote, or why nothing."""
+
     day: Optional[date] = None
     recorded: list[str] = field(default_factory=list)  # signals written now
     already: list[str] = field(default_factory=list)  # signals that had been written before
     skipped: Optional[str] = None  # why nothing was written, when that is the case
 
     def line(self) -> str:
+        """The same as one line."""
         if self.skipped:
             return f"Nothing recorded: {self.skipped}"
         parts = []
@@ -168,6 +174,7 @@ class RecordResult:
 
 
 def _entries(audit: AuditRepository, now: datetime) -> list[tuple[datetime, dict[str, Any]]]:
+    """The recorded picks since the start."""
     start = datetime.combine(FORWARD_START, time.min, tzinfo=timezone.utc)
     return audit.events(EVENT_TYPE, start, now + timedelta(days=2))
 
@@ -227,6 +234,8 @@ def record_picks(audit: AuditRepository, repo: MarketBarRepository, now: datetim
 
 @dataclass(frozen=True)
 class Variant:
+    """One recorded signal, filter and horizon, with its numbers and verdict."""
+
     signal: str
     regime_filter: Optional[str]
     horizon: int
@@ -235,11 +244,14 @@ class Variant:
 
     @property
     def label(self) -> str:
+        """Its name in the report."""
         return f"{self.signal}, {self.regime_filter or 'no filter'}, {self.horizon} days"
 
 
 @dataclass(frozen=True)
 class ForwardReport:
+    """The state of the whole forward test."""
+
     start: date
     through: Optional[date]  # newest day in the data
     elapsed_days: int  # trading days since the start
@@ -276,6 +288,7 @@ def _valid_picks(
 
 
 def _on_frame(panel: Panel, picks: Mapping[date, dict[str, Any]], regime: Optional[str]) -> Any:
+    """The picks as a table of days and stocks, without the days the filter rules out."""
     on = pd.DataFrame(False, index=panel.close.index, columns=panel.close.columns)
     for day, details in picks.items():
         if regime == "spy200" and not (details["market_known"] and details["market_up"]):
@@ -289,6 +302,7 @@ def _on_frame(panel: Panel, picks: Mapping[date, dict[str, Any]], regime: Option
 
 
 def evaluate(audit: AuditRepository, repo: MarketBarRepository, now: datetime) -> ForwardReport:
+    """Judges every variant on the picks that were recorded in time."""
     panel = load_all_panel(repo)
     entries = _entries(audit, now)
     picks, late = _valid_picks(entries, panel)
@@ -328,6 +342,7 @@ def evaluate(audit: AuditRepository, repo: MarketBarRepository, now: datetime) -
 
 
 def _verdict(signal: str, m: Measurement, elapsed: int) -> str:
+    """The verdict by the written criteria."""
     matured = m.vs_universe.dates
     if elapsed < MIN_ELAPSED_DAYS or matured < MIN_MATURED_DAYS:
         return "too early"
@@ -343,6 +358,7 @@ def _verdict(signal: str, m: Measurement, elapsed: int) -> str:
 
 
 def format_report(report: ForwardReport) -> str:
+    """The report as text."""
     lines = [
         f"Forward test since {report.start} (docs/strategy-research-plan.md, section 10)",
         f"  newest day in the data: {report.through}; {report.elapsed_days} trading day(s) since "

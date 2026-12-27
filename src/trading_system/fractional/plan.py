@@ -47,6 +47,8 @@ class HardCapExceeded(Refused):
 
 @dataclass(frozen=True)
 class Sized:
+    """A fractional order: how much, at what prices, and the most it can cost."""
+
     quantity: Decimal
     limit_price: Decimal
     stop_price: Decimal  # of the plan; the real stop is placed from the fill (stop_price_for)
@@ -63,6 +65,7 @@ def virtual_equity(budget: Decimal, equity_now: Decimal, baseline: Decimal) -> D
 
 
 def floor_quantity(quantity: Decimal) -> Decimal:
+    """The quantity rounded down to a step Alpaca accepts."""
     return quantity.quantize(QUANTITY_STEP, rounding=ROUND_DOWN)
 
 
@@ -159,6 +162,7 @@ def target_price_for(average_entry: Decimal, take_profit_pct: Decimal) -> Decima
 
 
 def _is_live_stop(order: Any) -> bool:
+    """True for a stop-sell order that stands."""
     return (
         enum_text(order.side) == "sell"
         and enum_text(order.type) in ("stop", "stop_limit")

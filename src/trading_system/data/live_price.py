@@ -23,6 +23,8 @@ class UnusableLivePrice(ValueError):
 
 @dataclass(frozen=True)
 class LivePrice:
+    """The last trade: its price and its time."""
+
     price: Decimal
     timestamp: datetime
 

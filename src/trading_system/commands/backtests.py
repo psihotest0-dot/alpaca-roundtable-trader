@@ -9,6 +9,7 @@ from trading_system.config import Settings
 
 
 def backtest(args: argparse.Namespace, load_settings: Callable[[], Settings]) -> int:
+    """`backtest`: replays the stored candles and prints the result with its analysis."""
     print("Starting offline backtest...")
     try:
         # For backtest, we don't strictly need real API keys if they are just validated.
@@ -120,6 +121,7 @@ def backtest(args: argparse.Namespace, load_settings: Callable[[], Settings]) ->
 
 
 def compare_strategies(args: argparse.Namespace, load_settings: Callable[[], Settings]) -> int:
+    """`compare-strategies`: replays several strategies on the same candles, side by side."""
     print("Comparing strategies on the stored candles...")
     try:
         import os

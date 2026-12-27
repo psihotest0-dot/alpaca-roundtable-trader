@@ -39,6 +39,8 @@ BACKFILL_SLACK = timedelta(days=5)
 
 @dataclass(frozen=True)
 class TimeframeSpec:
+    """How a series is asked for: Alpaca's name, the bar's length, the feed."""
+
     frame: TimeFrame
     length: timedelta
     # None: the configured feed (DATA_FEED). Set where a series must come from one feed only.
@@ -64,12 +66,15 @@ _SPECS: dict[str, TimeframeSpec] = {**TIMEFRAMES, **RESEARCH_TIMEFRAMES}
 
 @dataclass
 class HistoryReport:
+    """What an update wrote, downloaded again and got nothing for."""
+
     rows: dict[tuple[str, str], int] = field(default_factory=dict)  # (symbol, timeframe) -> rows
     downloaded_again: list[tuple[str, str]] = field(default_factory=list)
     no_data: list[tuple[str, str]] = field(default_factory=list)
 
     @property
     def rows_written(self) -> int:
+        """All the rows written."""
         return sum(self.rows.values())
 
 
@@ -113,6 +118,8 @@ def _update_timeframe(
     now: datetime,
     report: HistoryReport,
 ) -> None:
+    """Brings one timeframe up to date: whole histories where they are missing or stale, the last
+    week elsewhere."""
     spec = _SPECS[name]
     from_start: list[str] = []  # download the whole history and replace what is stored
     extend: dict[str, datetime] = {}  # download from here on and add to what is stored
@@ -167,6 +174,7 @@ DOWNLOAD_CHUNK = 25
 
 
 def _chunks(symbols: Sequence[str]) -> list[list[str]]:
+    """The symbols in groups small enough for one request."""
     return [list(symbols[i : i + DOWNLOAD_CHUNK]) for i in range(0, len(symbols), DOWNLOAD_CHUNK)]
 
 

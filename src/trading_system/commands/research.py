@@ -7,6 +7,8 @@ from trading_system.config import Settings
 
 
 def measure_signals(args: argparse.Namespace, load_settings: Callable[[], Settings]) -> int:
+    """`measure-signals`: measures a daily signal on the development part and counts it as a
+    trial."""
     try:
         from trading_system.research.measure import (
             MIN_UNIVERSE,
@@ -90,6 +92,7 @@ def measure_signals(args: argparse.Namespace, load_settings: Callable[[], Settin
 
 
 def measure_crypto(args: argparse.Namespace, load_settings: Callable[[], Settings]) -> int:
+    """`measure-crypto`: the same for the crypto pairs, with a count of their own."""
     try:
         from trading_system.research.crypto import (
             CRYPTO_RULES,
@@ -174,6 +177,7 @@ def measure_crypto(args: argparse.Namespace, load_settings: Callable[[], Setting
 
 
 def measure_intraday(args: argparse.Namespace, load_settings: Callable[[], Settings]) -> int:
+    """`measure-intraday`: the same for a signal held to the close of the day."""
     try:
         import numpy as np
 
@@ -237,6 +241,8 @@ def measure_intraday(args: argparse.Namespace, load_settings: Callable[[], Setti
 
 
 def forward(args: argparse.Namespace, load_settings: Callable[[], Settings]) -> int:
+    """`forward-record` and `forward-report`: writes down today's picks, or judges the recorded
+    ones."""
     try:
         from datetime import datetime, timezone
 
@@ -264,6 +270,7 @@ def forward(args: argparse.Namespace, load_settings: Callable[[], Settings]) -> 
 
 
 def judge_oracle(_args: argparse.Namespace, load_settings: Callable[[], Settings]) -> int:
+    """`judge-oracle`: the registered questions about the Oracle; may use up a look."""
     try:
         from datetime import datetime, timezone
 
@@ -315,6 +322,8 @@ def judge_oracle(_args: argparse.Namespace, load_settings: Callable[[], Settings
 
 
 def judge_candidates(_args: argparse.Namespace, load_settings: Callable[[], Settings]) -> int:
+    """`judge-candidates`: the forward candidates, the two exits and the overlays; may use up a
+    look."""
     try:
         from datetime import datetime, timezone
 
@@ -364,6 +373,7 @@ def judge_candidates(_args: argparse.Namespace, load_settings: Callable[[], Sett
 
 
 def news_events(args: argparse.Namespace, load_settings: Callable[[], Settings]) -> int:
+    """`news-events`: what the event register read in the news of the last days."""
     try:
         from datetime import datetime, timezone
         from pathlib import Path
@@ -389,6 +399,7 @@ def news_events(args: argparse.Namespace, load_settings: Callable[[], Settings])
 
 
 def paper_report(_args: argparse.Namespace, load_settings: Callable[[], Settings]) -> int:
+    """`paper-report`: the report on the closed paper trades (research/paper_report.py)."""
     try:
         from trading_system.research.paper_report import run as run_paper_report
 

@@ -178,6 +178,8 @@ BUILDERS: dict[str, Callable[[Session], tuple[np.ndarray, np.ndarray]]] = {
 
 @dataclass(frozen=True)
 class IntradayCriteria:
+    """The written criteria, met or not."""
+
     enough_events: bool
     t_high_enough: bool
     not_one_month: bool  # without the month that contributed most, the mean is still above zero
@@ -185,6 +187,7 @@ class IntradayCriteria:
 
     @property
     def all_met(self) -> bool:
+        """True if every one is met."""
         return (
             self.enough_events
             and self.t_high_enough
@@ -195,6 +198,8 @@ class IntradayCriteria:
 
 @dataclass(frozen=True)
 class IntradayMeasurement:
+    """What a signal did from its bar to the close."""
+
     signal: str
     cost: float
     first: Optional[date]
@@ -210,12 +215,14 @@ class IntradayMeasurement:
 
     @property
     def usable(self) -> bool:
+        """True if at least one day could be compared."""
         return self.vs_universe.dates > 0
 
 
 def measure_intraday(
     session: Session, signal: str, *, cost: float = ROUND_TRIP_COST
 ) -> IntradayMeasurement:
+    """Measures a signal against all the stocks over the same windows."""
     if signal not in BUILDERS:
         raise ValueError(f"unknown intraday signal {signal!r}; known: {', '.join(BUILDERS)}")
     fired, entry = BUILDERS[signal](session)
@@ -315,6 +322,7 @@ def record_intraday_trial(
 
 
 def format_intraday(m: IntradayMeasurement) -> str:
+    """The measurement as text."""
     lines = [f"{m.signal}: {DESCRIPTIONS.get(m.signal, '')}"]
     if not m.usable:
         lines.append("  no day has enough signals and enough stocks to compare with")
@@ -347,6 +355,7 @@ def format_intraday(m: IntradayMeasurement) -> str:
 
 
 def development_note() -> str:
+    """What a reader must know about the 15-minute data."""
     return (
         f"Development part only: the hold-out from {INTRADAY_HOLDOUT_START} is not loaded. 15-minute "
         "bars from the IEX feed (a small share of the volume): the opening range is IEX's own prints."

@@ -36,6 +36,8 @@ VOL_WINDOW = 20
 
 @dataclass(frozen=True)
 class MarketState:
+    """Where SPY stands against its 200-day average, and how volatile it is."""
+
     spy_above_200d: Optional[bool] = None
     spy_vol20_ann_pct: Optional[float] = None
     spy_vol20_pctile: Optional[float] = None
@@ -122,6 +124,7 @@ class ContextRecorder:
         self.errors = 0
 
     def _market(self, today: date) -> MarketState:
+        """The market's state, read once a day."""
         if self._state is not None and self._state_day == today:
             return self._state
         try:
@@ -180,6 +183,7 @@ class ContextRecorder:
         return written
 
     def _earnings(self, symbol: str, closed_bar: pd.Timestamp) -> dict[str, Any]:
+        """What is known of the company's next report; unknown on any error."""
         if self.calendar is None:
             return {"earnings_known": False, "earnings_in_2_sessions": None, "earnings_dates": []}
         try:

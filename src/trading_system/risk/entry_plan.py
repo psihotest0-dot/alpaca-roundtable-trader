@@ -24,6 +24,8 @@ class InvalidEntryPlan(ValueError):
 
 @dataclass(frozen=True)
 class EntryPlan:
+    """The three prices of an entry: limit, stop, target."""
+
     limit_price: Decimal
     stop_price: Decimal
     take_profit_price: Decimal
@@ -52,10 +54,12 @@ def atr_exit_percentages(atr: float, close: float, rule: AtrExit) -> tuple[Decim
 
 
 def price_tick(price: Decimal) -> Decimal:
+    """The smallest price step at this price."""
     return _TICK_FROM_ONE_DOLLAR if price >= 1 else _TICK_BELOW_ONE_DOLLAR
 
 
 def _round_to_tick(price: Decimal, rounding: str) -> Decimal:
+    """The price on a step, rounded the way asked."""
     tick = price_tick(price)
     return (price / tick).to_integral_value(rounding=rounding) * tick
 

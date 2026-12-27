@@ -31,6 +31,8 @@ CONTROL_SEED = 20261105
 
 @dataclass(frozen=True)
 class Signal:
+    """A research signal: how it is built and how long it is held."""
+
     name: str
     description: str
     horizons: tuple[int, ...]  # trading days held, measured from the next open

@@ -47,10 +47,12 @@ STRATEGIES: Dict[str, Callable[[], BaseStrategy]] = {
 
 
 def strategy_names() -> List[str]:
+    """The names the backtest can be asked for."""
     return list(STRATEGIES)
 
 
 def get_strategy(name: str) -> BaseStrategy:
+    """The strategy of that name; ValueError with the choices for an unknown one."""
     try:
         return STRATEGIES[name]()
     except KeyError:

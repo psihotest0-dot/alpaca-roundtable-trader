@@ -99,6 +99,8 @@ def period_key(period: Optional[Period]) -> str:
 
 @dataclass(frozen=True)
 class Counts:
+    """How many signals were asked about and what came back."""
+
     asked: int  # signals the model was put to (shadow mode, after START, not a probe)
     approve: int
     veto: int
@@ -111,11 +113,14 @@ class Counts:
 
     @property
     def answered(self) -> int:
+        """The final answers."""
         return self.approve + self.veto
 
 
 @dataclass(frozen=True)
 class Detail:
+    """The numbers behind a verdict."""
+
     approved: int
     vetoed: int
     approved_mean: float  # per trade, after costs, as a fraction
@@ -134,6 +139,8 @@ class Detail:
 
 @dataclass(frozen=True)
 class Judgement:
+    """The verdict on one question, its reason and its counts."""
+
     counts: Counts
     looks_before: int  # looks taken in THIS period
     verdict: str
@@ -187,10 +194,12 @@ def _asked_late(entry: dict[str, Any]) -> bool:
 
 
 def is_answered(entry: dict[str, Any]) -> bool:
+    """True for a final answer that did not fail."""
     return bool(entry["final"] and not entry["failed"])
 
 
 def period_of(entry: dict[str, Any]) -> Period:
+    """The model and the prompt label an answer came from."""
     return (str(entry.get("model") or ""), str(entry.get("prompt_version") or ""))
 
 
@@ -224,6 +233,7 @@ def assign_periods(
 
 
 def count(sample: dict[str, dict[str, Any]], period: Optional[Period] = None) -> Counts:
+    """Counts the answers of a sample."""
     answered = [e for e in sample.values() if is_answered(e)]
     approve = sum(1 for e in answered if e["verdict"] == "APPROVE")
     veto = sum(1 for e in answered if e["verdict"] == "VETO")
@@ -272,6 +282,7 @@ def _edge(
     positive: str = "APPROVE",
     negative: str = "VETO",
 ) -> float:
+    """The mean of one group minus the other's; NaN if one is empty."""
     a = [p for v, p, _ in trades if v == positive]
     b = [p for v, p, _ in trades if v == negative]
     return float(np.mean(a) - np.mean(b)) if a and b else float("nan")
@@ -316,6 +327,7 @@ def _current_period(
     question: str,
     now: datetime,
 ) -> _CurrentPeriod:
+    """The current period's sample, its counts and the looks already taken at it."""
     everything = collect(session_factory, oracle_repo)
     mapping, current, ordered = assign_periods(everything)
 
@@ -444,6 +456,7 @@ def judge(
 
 
 def _new_york_day(moment: Any) -> date:
+    """The New York date of a moment."""
     return cast(date, utc_stamp(moment).tz_convert("America/New_York").date())
 
 
@@ -636,6 +649,7 @@ def judge_not_approved(
 
 
 def format_not_approved(j: Judgement) -> str:
+    """Question B as text."""
     c = j.counts
     lines = [
         "Question B: would skipping every signal the model did not approve (a veto, or a hold it "
@@ -662,6 +676,7 @@ def format_not_approved(j: Judgement) -> str:
 
 
 def format_judgement(j: Judgement) -> str:
+    """Question A as text."""
     c = j.counts
     lines = [
         f"The Oracle's answers since {START:%Y-%m-%d %H:%M} UTC (shadow mode, probes left out):",

@@ -16,7 +16,7 @@ class BarsContractError(ValueError):
 
 
 def normalize_bars(df: pd.DataFrame) -> pd.DataFrame:
-    """Return `df` in the canonical shape:
+    """Return `df` in the one shape bars have inside the system.
 
     - a tz-aware UTC DatetimeIndex, sorted ascending, one row per instant (the last wins);
     - the same instants in a `timestamp` column. The index has no name, so pandas never

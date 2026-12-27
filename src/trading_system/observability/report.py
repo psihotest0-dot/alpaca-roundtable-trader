@@ -32,6 +32,8 @@ def day_bounds(day: date) -> tuple[datetime, datetime]:
 
 @dataclass
 class DailyReport:
+    """The numbers of one New York trading day."""
+
     day: date
     passes: int = 0  # entries_cycle events, every try
     completed: int = 0  # the ones that reached a decision (not "try again later")
@@ -64,6 +66,7 @@ def _reason(text: str) -> str:
 def build_daily_report(
     session_factory: sessionmaker[Session], day: date, state: Optional[TradingState] = None
 ) -> DailyReport:
+    """Reads the day's journal, risk decisions and orders into a report."""
     start, end = day_bounds(day)
     report = DailyReport(day=day)
     journal = AuditRepository(session_factory)
@@ -134,10 +137,12 @@ def build_daily_report(
 
 
 def _counts(counter: Counter[str]) -> str:
+    """The reasons and how often, the most frequent first."""
     return ", ".join(f"{reason}: {n}" for reason, n in counter.most_common())
 
 
 def format_daily_report(report: DailyReport) -> str:
+    """The day as text."""
     lines = [f"=== Daily report {report.day} (New York trading day) ==="]
 
     passes = f"{report.completed} completed of {report.passes} tries"

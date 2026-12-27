@@ -1,3 +1,5 @@
+"""The tables of the bot's own database."""
+
 from datetime import datetime, timezone
 from sqlalchemy import (
     Boolean,
@@ -17,10 +19,14 @@ from ..domain.enums import SignalDirection, OrderSide, OrderType, OrderStatus, O
 
 
 class Base(DeclarativeBase):
+    """The parent of the tables."""
+
     pass
 
 
 class StrategySignalModel(Base):
+    """The signals, once each."""
+
     __tablename__ = "strategy_signals"
 
     signal_id = Column(String, primary_key=True)
@@ -36,6 +42,8 @@ class StrategySignalModel(Base):
 
 
 class OracleDecisionModel(Base):
+    """Every answer of the Oracle."""
+
     __tablename__ = "oracle_decisions"
 
     id = Column(Integer, primary_key=True, autoincrement=True)
@@ -80,6 +88,8 @@ class MarketBarModel(Base):
 
 
 class RiskDecisionModel(Base):
+    """Every decision of risk, with its reason."""
+
     __tablename__ = "risk_decisions"
 
     id = Column(Integer, primary_key=True, autoincrement=True)
@@ -92,6 +102,8 @@ class RiskDecisionModel(Base):
 
 
 class OrderIntentModel(Base):
+    """The orders risk allowed."""
+
     __tablename__ = "order_intents"
 
     id = Column(Integer, primary_key=True, autoincrement=True)
@@ -107,6 +119,8 @@ class OrderIntentModel(Base):
 
 
 class BrokerOrderModel(Base):
+    """The orders, by our own id."""
+
     __tablename__ = "broker_orders"
 
     # Our own id is the identity of an order: we generate it before anything is sent, so
@@ -128,6 +142,8 @@ class BrokerOrderModel(Base):
 
 
 class FillModel(Base):
+    """The executions of the orders."""
+
     __tablename__ = "fills"
 
     id = Column(Integer, primary_key=True, autoincrement=True)
@@ -139,6 +155,8 @@ class FillModel(Base):
 
 
 class RuntimeStateModel(Base):
+    """The one row that must survive a restart: the halt and the day's start equity."""
+
     __tablename__ = "runtime_state"
 
     id = Column(Integer, primary_key=True)  # Singleton pattern: id=1
@@ -155,6 +173,8 @@ class RuntimeStateModel(Base):
 
 
 class AuditEventModel(Base):
+    """The journal: what the system did, one JSON object a row."""
+
     __tablename__ = "audit_events"
 
     id = Column(Integer, primary_key=True, autoincrement=True)
@@ -169,6 +189,8 @@ class AuditEventModel(Base):
 
 
 class ReconciliationCheckpointModel(Base):
+    """A table of the first schema; no code writes or reads it."""
+
     __tablename__ = "reconciliation_checkpoints"
 
     id = Column(Integer, primary_key=True, autoincrement=True)

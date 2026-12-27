@@ -18,6 +18,7 @@ PROBE_VERSION = "oracle-probe"
 
 
 def backend_is_on(settings: Any) -> bool:
+    """True if the settings use the backend."""
     return bool(settings.oracle_enabled and settings.oracle_provider == "backend")
 
 
@@ -51,6 +52,8 @@ def health_findings(
 
 @dataclass
 class ProbeResult:
+    """Whether the test question worked, and what was seen."""
+
     ok: bool
     lines: list[str]
 

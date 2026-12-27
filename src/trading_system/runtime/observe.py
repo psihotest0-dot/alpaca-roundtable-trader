@@ -66,6 +66,8 @@ OBSERVE_EVENT = "observe_cycle"
 
 
 class ObservationCycle(TradingCycle):
+    """The observer's pass: signals, questions and candidates, never an order."""
+
     def __init__(
         self,
         *,
@@ -123,9 +125,11 @@ class ObservationCycle(TradingCycle):
         """Nothing to keep: there are no orders, positions or fills of this cycle's own."""
 
     def revisit_held(self, now: datetime) -> int:
+        """Nothing waits here."""
         return 0
 
     def run_entries(self, now: datetime, expected_bar_start: datetime) -> EntriesReport:
+        """One pass over a closed bar; a crash is recorded and raised on."""
         try:
             report, detail = self._observe(now, expected_bar_start)
         except Exception as e:
@@ -139,6 +143,8 @@ class ObservationCycle(TradingCycle):
     def _observe(
         self, now: datetime, expected_bar_start: datetime
     ) -> tuple[EntriesReport, dict[str, int]]:
+        """The pass itself: updates the store, finds the signals, asks the Oracle, records the
+        candidates."""
         try:
             self._updater(
                 self.data,
@@ -324,6 +330,7 @@ class ObservationCycle(TradingCycle):
         report: EntriesReport,
         detail: dict[str, int] | None = None,
     ) -> None:
+        """Writes what the pass did to the journal."""
         if self.audit_repo is None:
             return
         try:

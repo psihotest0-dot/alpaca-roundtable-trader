@@ -9,6 +9,7 @@ from trading_system.config import Settings
 
 
 def fetch_history(args: argparse.Namespace, load_settings: Callable[[], Settings]) -> int:
+    """`fetch-history`: brings the 15-minute and 1-hour bars of the watchlist up to date."""
     try:
         from datetime import datetime, timedelta, timezone
 
@@ -53,6 +54,8 @@ def fetch_history(args: argparse.Namespace, load_settings: Callable[[], Settings
 
 
 def fetch_observe(args: argparse.Namespace, load_settings: Callable[[], Settings]) -> int:
+    """`fetch-observe`: the same for the observation universe and the Oracle's extra stocks, into
+    observe.db."""
     try:
         from datetime import datetime, timedelta, timezone
 
@@ -109,6 +112,7 @@ def fetch_observe(args: argparse.Namespace, load_settings: Callable[[], Settings
 
 
 def fetch_daily(args: argparse.Namespace, load_settings: Callable[[], Settings]) -> int:
+    """`fetch-daily`: the daily bars of the research universe, into research.db."""
     try:
         from datetime import datetime, timedelta, timezone
 
@@ -171,6 +175,7 @@ def fetch_daily(args: argparse.Namespace, load_settings: Callable[[], Settings])
 
 
 def fetch_news(args: argparse.Namespace, load_settings: Callable[[], Settings]) -> int:
+    """`fetch-news`: brings the news cache up to date, or fills it `--days` back."""
     try:
         from datetime import datetime, timezone
 
@@ -216,6 +221,7 @@ def fetch_news(args: argparse.Namespace, load_settings: Callable[[], Settings]) 
 
 
 def fetch_crypto_daily(args: argparse.Namespace, load_settings: Callable[[], Settings]) -> int:
+    """`fetch-crypto-daily`: the daily bars of the crypto pairs, into crypto.db."""
     try:
         from datetime import datetime, timezone
 

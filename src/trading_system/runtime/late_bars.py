@@ -28,6 +28,8 @@ FORGET_AFTER = timedelta(hours=1)
 
 
 class LateBars:
+    """Counts the signals lost because a bar came late."""
+
     def __init__(self, loop: str, config: StrategyConfig, audit_repo: Any = None) -> None:
         self.loop = loop  # who counts: two loops may share a journal
         self.config = config
@@ -56,6 +58,7 @@ class LateBars:
         expected: datetime,
         now: datetime,
     ) -> tuple[int, int]:
+        """How many symbols lack the bar now, and how many signals were lost on earlier ones."""
         lost = 0
         for symbol, bar in sorted(self._missing):
             bars = bars_15m.get(symbol)

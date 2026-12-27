@@ -57,6 +57,8 @@ def t_statistic(returns: Sequence[float]) -> float:
 
 @dataclass(frozen=True)
 class Expectancy:
+    """What an average trade brings, and whether it can be told from luck."""
+
     trades: int
     avg_pnl: Decimal  # money per trade
     avg_pct: float  # per trade, on its cost basis
@@ -67,6 +69,7 @@ class Expectancy:
 
 
 def expectancy(trades: Sequence[BacktestTrade]) -> Expectancy:
+    """The Expectancy of the closed trades; zeros when there are none."""
     pcts = [t.pnl_pct for t in trades if t.pnl_pct is not None]
     wins = [p for p in pcts if p > 0]
     losses = [p for p in pcts if p <= 0]
@@ -101,6 +104,8 @@ def sharpe_ratio(result: BacktestResult) -> float:
 
 @dataclass(frozen=True)
 class SymbolRow:
+    """One symbol's closed trades."""
+
     symbol: str
     trades: int
     pnl: Decimal
@@ -130,6 +135,8 @@ def by_symbol(result: BacktestResult) -> List[SymbolRow]:
 
 @dataclass(frozen=True)
 class PeriodRow:
+    """One stretch of days of the replay: the account's change and the trades closed in it."""
+
     first_day: str
     last_day: str
     days: int
@@ -181,6 +188,8 @@ def by_period(result: BacktestResult, periods: int = 4) -> List[PeriodRow]:
 
 @dataclass(frozen=True)
 class CostRow:
+    """The result of the same replay at one slippage."""
+
     slippage_pct: float
     trades: int
     total_return_pct: float
@@ -214,6 +223,8 @@ def cost_sweep(
 
 @dataclass(frozen=True)
 class GroupStats:
+    """A group of trades: how many, the average, the share won, the t statistic."""
+
     trades: int
     avg_pct: float
     win_rate: float
@@ -221,6 +232,7 @@ class GroupStats:
 
 
 def _group(pcts: Sequence[float]) -> GroupStats:
+    """The GroupStats of these returns; zeros for an empty list."""
     return GroupStats(
         trades=len(pcts),
         avg_pct=statistics.mean(pcts) if pcts else 0.0,
@@ -231,6 +243,9 @@ def _group(pcts: Sequence[float]) -> GroupStats:
 
 @dataclass(frozen=True)
 class OracleValue:
+    """The trades the Oracle let through against the signals it did not, played out as shadow
+    trades."""
+
     approved: GroupStats  # the trades that were made
     not_approved: GroupStats  # the signals the Oracle did not approve, played out as shadow trades
     still_open: int  # shadow trades neither level had reached when the data ended
@@ -260,6 +275,7 @@ def oracle_value(result: BacktestResult) -> Optional[OracleValue]:
 
 
 def format_analysis(result: BacktestResult, periods: int = 4, symbols: int = 5) -> str:
+    """The analysis of a replay as text, cut into `periods` stretches of days."""
     lines: List[str] = []
     e = expectancy(result.trades)
     lines.append("=== Per trade ===")
@@ -305,6 +321,7 @@ def format_analysis(result: BacktestResult, periods: int = 4, symbols: int = 5) 
 
 
 def format_cost_sweep(rows: Sequence[CostRow]) -> str:
+    """The replays at higher slippage as a table."""
     lines = ["=== The same replay at higher costs (slippage per side) ==="]
     lines.append(f"{'slippage':>9}{'trades':>8}{'return':>9}{'PF':>6}")
     for r in rows:
@@ -316,6 +333,7 @@ def format_cost_sweep(rows: Sequence[CostRow]) -> str:
 
 
 def format_oracle_value(value: OracleValue) -> str:
+    """The Oracle's worth as text; the verdict needs a t of 2."""
     a, n = value.approved, value.not_approved
     lines = ["=== Did the Oracle keep us out of bad trades? ==="]
     lines.append(

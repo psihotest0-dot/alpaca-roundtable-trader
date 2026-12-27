@@ -97,12 +97,14 @@ ENTRY_UNANSWERED_EVENT = "fractional_entry_unanswered"
 
 
 def _decimal(value: Any, what: str) -> Decimal:
+    """The value as a Decimal; ValueError if Alpaca sent none."""
     if value is None:
         raise ValueError(f"Alpaca sent no value for {what}.")
     return Decimal(str(value))
 
 
 def _when(order: Any) -> Optional[datetime]:
+    """When the order was placed, or None."""
     moment: Optional[datetime] = getattr(order, "submitted_at", None) or getattr(
         order, "created_at", None
     )
@@ -118,6 +120,8 @@ def _may_pass(error: Exception) -> bool:
 
 
 class FractionalCycle:
+    """The fractional trial's loop: entries, stops and exits in an account of its own."""
+
     def __init__(
         self,
         *,
@@ -187,9 +191,11 @@ class FractionalCycle:
         self._journal("fractional_alert", {"title": title, "message": message}, now)
 
     def halted(self) -> bool:
+        """True while the marker file stops new entries."""
         return self.halt_path.exists()
 
     def halt(self, reason: str, now: datetime) -> None:
+        """Stops new entries with a marker file and raises an alert."""
         self.halt_path.parent.mkdir(parents=True, exist_ok=True)
         self.halt_path.write_text(f"{now.isoformat()} {reason}\n", encoding="utf-8")
         self._alert("halt", "Fractional entries stopped", reason, now)
@@ -234,6 +240,7 @@ class FractionalCycle:
         return self._baseline
 
     def _virtual_equity(self, account: Any, now: datetime) -> Decimal:
+        """The trial's own capital: the budget, moved by what the account made or lost."""
         return virtual_equity(
             Decimal(str(self.settings.fractional_budget_usd)),
             _decimal(account.equity, "the account's equity"),
@@ -243,6 +250,7 @@ class FractionalCycle:
     # ------------------------------------------------------------------ entries
 
     def run_entries(self, now: datetime, expected_bar_start: datetime) -> EntriesReport:
+        """One pass over a closed bar; a crash is journalled and raised on."""
         try:
             report = self._run_entries(now, expected_bar_start)
         except Exception as e:
@@ -307,6 +315,7 @@ class FractionalCycle:
         )
 
     def _publish_account(self, now: datetime) -> None:
+        """Publishes the account's numbers, at most once a minute."""
         if time.monotonic() - self._account_published >= ACCOUNT_EVERY_SECONDS:
             self._account_published = (
                 time.monotonic()
@@ -314,6 +323,7 @@ class FractionalCycle:
             self._numbers(now)
 
     def _run_entries(self, now: datetime, expected_bar_start: datetime) -> EntriesReport:
+        """The pass itself: bars, signals, the Oracle, sizes, orders."""
         if self.halted():
             logger.info("Fractional entries are halted (the marker file exists); none this pass.")
             return EntriesReport(skipped="halted")
@@ -377,6 +387,7 @@ class FractionalCycle:
         return None
 
     def _release(self, signal_id: str) -> None:
+        """Forgets a signal that no longer waits."""
         self._held.pop(signal_id, None)
         if self.question is not None:
             self.question.forget(signal_id)
@@ -687,6 +698,8 @@ class FractionalCycle:
         return ordered
 
     def run_housekeeping(self, now: datetime) -> None:
+        """Between the bars: stale entries, the positions, the numbers; one step's failure does not
+        stop the others."""
         steps: tuple[tuple[str, Callable[[], None]], ...] = (
             ("cancel stale entries", lambda: self._cancel_stale_entries(now)),
             ("manage positions", lambda: self._manage_positions(now)),
@@ -699,6 +712,7 @@ class FractionalCycle:
                 logger.exception(f"Fractional housekeeping step failed: {name}")
 
     def _cancel_stale_entries(self, now: datetime) -> None:
+        """Cancels the entries that have waited too long."""
         for order in self.broker.get_open_orders():
             if enum_text(order.side) != "buy":
                 continue
@@ -866,6 +880,7 @@ class FractionalCycle:
     def _note_raise_refused(
         self, symbol: str, order_id: str, error: Exception, details: dict[str, Any], now: datetime
     ) -> None:
+        """Records a stop that was not raised, and when to try again."""
         passing = _may_pass(error)
         self._raise_after[symbol] = now + (TRANSIENT_RETRY if passing else REFUSED_RETRY)
         try:
@@ -959,6 +974,8 @@ class FractionalCycle:
         market_open: bool,
         now: datetime,
     ) -> None:
+        """Sees that a position has its stop: places the part that is missing, unless a refusal is
+        too recent."""
         since = self._unprotected_since.get(symbol)
         if now < self._retry_after.get(symbol, EPOCH):
             return

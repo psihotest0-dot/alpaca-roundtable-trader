@@ -228,6 +228,8 @@ def _entry_bar(signal: SignalToPlay, frame: pd.DataFrame) -> pd.Timestamp | None
 
 @dataclass
 class PlayedOut:
+    """The shadow trades of a list of signals, and how many signals could not be played."""
+
     trades: list[ShadowTrade] = field(
         default_factory=list
     )  # OPEN ones are marked at the last close

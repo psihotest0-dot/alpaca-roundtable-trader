@@ -92,6 +92,7 @@ EPOCH = datetime(2000, 1, 1, tzinfo=timezone.utc)
 def journal_signal(
     audit: AuditRepository, strategy: str, signal: StrategySignal, when: datetime
 ) -> None:
+    """Records a candidate's signal."""
     audit.record(
         CANDIDATE_EVENT,
         {
@@ -175,6 +176,7 @@ _REASONS = {"STOP_LOSS": anatomy.STOP, "TAKE_PROFIT": anatomy.TARGET}
 
 
 def _price(value: Optional[Any]) -> Optional[float]:
+    """The price as a number, or None."""
     return None if value is None else float(value)
 
 
@@ -242,6 +244,7 @@ def format_columns(
 
 
 def _r(value: float) -> str:
+    """A result in risk units, as text."""
     return "n/a" if not np.isfinite(value) else f"{value:+.3f}"
 
 
@@ -284,6 +287,8 @@ def run_days(
 
 @dataclass(frozen=True)
 class Detail:
+    """The numbers behind a verdict."""
+
     mean: float  # per trade, after costs, as a fraction
     t: float  # against zero
     control_mean: float
@@ -299,6 +304,8 @@ class Detail:
 
 @dataclass(frozen=True)
 class CandidateResult:
+    """One candidate's counts, verdict and numbers."""
+
     name: str
     signals: int  # mature, once each
     trades: int  # mature, after the one-open-trade-per-symbol rule
@@ -312,6 +319,8 @@ class CandidateResult:
 
 @dataclass(frozen=True)
 class Judgement:
+    """All the candidates, judged over the same days."""
+
     run_days: int
     broken_passes: int
     control_trades: int
@@ -324,6 +333,8 @@ Trade = tuple[pd.Timestamp, float, bool]  # (entry time, net return, still open)
 def _trades(
     signals: list[SignalToPlay], bars: MarketBarRepository, settings: Any
 ) -> tuple[list[Trade], int, list[ShadowTrade]]:
+    """Plays the signals out, one open trade a symbol: the trades, the number of signals, the shadow
+    trades."""
     played = sorted(
         play_out(signals, bars, settings, one_at_a_time=True).trades, key=lambda t: t.entry_time
     )
@@ -332,10 +343,12 @@ def _trades(
 
 
 def _mean(values: Sequence[float]) -> float:
+    """The mean; NaN for nothing."""
     return float(np.mean(values)) if len(values) else float("nan")
 
 
 def _detail(trades: list[Trade], control: list[Trade]) -> Detail:
+    """The numbers of a look, against the control."""
     returns = [r for _, r, _ in trades]
     control_returns = [r for _, r, _ in control]
     boundary = trades[len(trades) // 2][0]
@@ -366,6 +379,7 @@ def _detail(trades: list[Trade], control: list[Trade]) -> Detail:
 
 
 def _verdict(detail: Detail, bar: float) -> tuple[str, str]:
+    """The verdict, and which criteria failed."""
     failed: list[str] = []
     if not (detail.mean > 0 and detail.t >= bar):
         failed.append(
@@ -487,6 +501,7 @@ def judge_candidates(
 
 
 def format_candidates(j: Judgement) -> str:
+    """The judgement as text."""
     lines = [
         "The candidates run forward in time in the observer (no orders, no Oracle question); "
         "the control is the live trend_cross over the same symbols and days:",

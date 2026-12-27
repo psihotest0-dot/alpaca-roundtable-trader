@@ -1,3 +1,5 @@
+"""Builds the loops from the settings and starts them."""
+
 import logging
 import signal
 import threading
@@ -18,6 +20,8 @@ logger = logging.getLogger(__name__)
 
 
 class Orchestrator:
+    """Puts the parts together for each command."""
+
     def __init__(self, settings: Settings, state_repo: Any = None):
         self.settings = settings
         self._session_factory: Optional[SessionFactory] = None
@@ -374,6 +378,7 @@ class Orchestrator:
         return restore
 
     def pause_entries(self) -> None:
+        """Stops new entries until they are resumed."""
         logger.info("Pausing new entries...")
         state = self.state_repo.get_state()
         if state is None:
@@ -385,6 +390,7 @@ class Orchestrator:
         logger.info("System entries paused successfully.")
 
     def resume_entries(self) -> None:
+        """Lifts the halt without looking at the account."""
         logger.info("Resuming entries...")
         # Rule: resume-entries requires a repeated risk and reconciliation check.
         # MVP: simply set halted=False and log the requirement.
@@ -426,6 +432,7 @@ class Orchestrator:
         return False, check
 
     def status(self) -> None:
+        """Prints the halt and the day's start equity."""
         state = self.state_repo.get_state()
         if state is None:
             print("System state is uninitialized.")

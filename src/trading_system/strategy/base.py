@@ -20,6 +20,8 @@ from trading_system.domain.models import StrategySignal
 
 
 class BaseStrategy(ABC):
+    """What every strategy offers: a name, a version and signals from closed bars."""
+
     #: The name it is listed and chosen by (`backtest --strategy NAME`).
     name: str = ""
 

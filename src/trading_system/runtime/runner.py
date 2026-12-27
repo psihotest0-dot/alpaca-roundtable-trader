@@ -38,6 +38,8 @@ WAIT_SLICE = 1.0
 
 
 class Runner:
+    """Wakes the cycle at the right moments, until it is told to stop."""
+
     def __init__(
         self,
         cycle: TradingCycle,
@@ -62,6 +64,7 @@ class Runner:
         self._last_bar: Optional[datetime] = None  # the boundary of the bar already handled
 
     def stop(self) -> None:
+        """Asks the loop to stop."""
         self._stop.set()
 
     def _sleep_until_stopped(self, seconds: float) -> None:
@@ -79,9 +82,11 @@ class Runner:
 
     @property
     def stopped(self) -> bool:
+        """True once it has been asked to stop."""
         return self._stop.is_set()
 
     def run(self) -> None:
+        """Ticks until it is stopped."""
         logger.info("Runner started.")
         while not self._stop.is_set():
             self.tick()
@@ -123,6 +128,7 @@ class Runner:
         self._wait(seconds)
 
     def _beat(self, next_within: float, market_open: Optional[bool], clock_error: bool) -> None:
+        """Shows that the loop is alive; never raises."""
         # Never raises. The heartbeat file below is the healthcheck's; this is Grafana's.
         metrics.beat(
             market_open, self._open_since.timestamp() if self._open_since is not None else None
@@ -149,6 +155,7 @@ class Runner:
             logger.warning(f"Could not write the heartbeat: {e}")
 
     def _revisit_held(self, now: datetime) -> None:
+        """Looks again at the waiting signals; an error does not stop the loop."""
         try:
             self.cycle.revisit_held(now)
         except Exception:
@@ -187,6 +194,7 @@ class Runner:
         return True
 
     def _seconds_until_next_event(self, now: datetime) -> float:
+        """How long to sleep: until the next bar, but no longer than the poll."""
         boundary = bar_boundary(now)
         if self._last_bar == boundary:
             next_entries = boundary + BAR + ENTRY_DELAY

@@ -1,3 +1,5 @@
+"""The only part of the live loop that sends orders."""
+
 import logging
 import threading
 from collections.abc import Callable, Iterable, Iterator
@@ -24,6 +26,9 @@ logger = logging.getLogger(__name__)
 
 
 class ExecutionEngine:
+    """Sends the allowed orders with their stop and target, and watches that every position has a
+    stop."""
+
     def __init__(
         self,
         broker: AlpacaBroker,
@@ -48,10 +53,12 @@ class ExecutionEngine:
         self._waiting_since: dict[str, datetime.datetime] = {}
 
     def _generate_client_order_id(self, signal_id: str) -> str:
+        """The id of the signal's order: always the same, so it cannot be sent twice."""
         # Deterministic client_order_id according to signal ID
         return f"exec_{signal_id}"
 
     def halt_trading(self, reason: str) -> None:
+        """Stops new entries and records why."""
         logger.critical(f"HALTING TRADING: {reason}")
         state = self.state_repo.get_state()
         state.is_trading_halted = True
@@ -59,6 +66,7 @@ class ExecutionEngine:
         self.state_repo.save_state(state)
 
     def _validate_price_increment(self, price: Decimal, asset: Any) -> bool:
+        """True if the price sits on the asset's step."""
         # Validate price increments based on US Equity rules if not specified by asset
         # $0.01 for >= $1.00, $0.0001 for < $1.00
 
@@ -76,6 +84,8 @@ class ExecutionEngine:
         return (price % inc_dec) == Decimal("0")
 
     def submit_order(self, intent: OrderIntent) -> Optional[BrokerOrder]:
+        """Sends the entry with its stop and target, or simulates it; None if it must not be
+        sent."""
         with self._lock:
             # Check state
             state = self.state_repo.get_state()
@@ -415,6 +425,8 @@ class ExecutionEngine:
         return remaining
 
     def _restore_after_partial_fill(self, gap: "UnprotectedPosition") -> bool:
+        """Puts a stop and a target back on a position whose partly filled entry was cancelled; True
+        if they were sent."""
         if gap.quantity <= 0:
             return False
         entry = self._cancelled_partial_entry(gap.symbol)
@@ -548,6 +560,7 @@ class ExecutionEngine:
         )
 
     def _recent_orders_of_all(self, symbols: list[str]) -> list[Any]:
+        """The recent orders of these symbols in one request; empty if it failed."""
         try:
             return list(self.broker.get_recent_orders_for_symbols(symbols))
         except Exception as e:
@@ -615,6 +628,8 @@ _LIVE_BRACKET_STOP_STATUSES = _ACTIVE_STATUSES | {"held"}
 
 @dataclass(frozen=True)
 class UnprotectedPosition:
+    """A position, and how much of it a stop covers."""
+
     symbol: str
     quantity: Decimal  # signed: negative for a short position
     covered: Decimal  # shares an active stop order protects
@@ -629,6 +644,7 @@ def _with_legs(orders: Iterable[Any]) -> Iterator[Any]:
 
 
 def _is_stop(order: Any, closing_side: str) -> bool:
+    """True for a stop order on the side that closes the position."""
     return enum_text(order.type) == "stop" and enum_text(order.side) == closing_side
 
 
@@ -668,11 +684,13 @@ def _bracket_stop_quantity(orders: Iterable[Any], symbol: str, closing_side: str
 
 
 def _of_symbols(positions: Iterable[Any], gaps: list[UnprotectedPosition]) -> list[Any]:
+    """The positions of the symbols that have a gap."""
     symbols = {gap.symbol for gap in gaps}
     return [position for position in positions if str(position.symbol) in symbols]
 
 
 def _filled(order: Any) -> Decimal:
+    """The filled quantity of an order, 0 if none."""
     value = getattr(order, "filled_qty", None)
     return Decimal(str(value)) if value not in (None, "") else Decimal(0)
 

@@ -1,3 +1,5 @@
+"""SQLite as the bot uses it: the engine, the sessions, the waiting time."""
+
 from pathlib import Path
 from typing import Any, Optional
 
@@ -8,6 +10,7 @@ from sqlalchemy import event
 
 
 def set_sqlite_pragma(dbapi_connection: Any, connection_record: Any) -> None:
+    """Foreign keys and WAL, on every new connection."""
     cursor = dbapi_connection.cursor()
     cursor.execute("PRAGMA foreign_keys=ON")
     cursor.execute("PRAGMA journal_mode=WAL")
@@ -21,6 +24,7 @@ SQLITE_BUSY_TIMEOUT_SECONDS = 30
 
 
 def get_engine(database_url: str) -> Engine:
+    """The engine of a database address; SQLite waits for a lock instead of failing."""
     if "sqlite" in database_url:
         connect_args: dict[str, Any] = {}
         if "timeout" not in make_url(database_url).query:  # a wait set in the URL is the caller's
@@ -32,6 +36,7 @@ def get_engine(database_url: str) -> Engine:
 
 
 def get_session_factory(engine: Engine) -> sessionmaker[Session]:
+    """The sessions of an engine."""
     return sessionmaker(bind=engine, autoflush=False)
 
 
@@ -43,6 +48,7 @@ def sqlite_file(url: URL) -> Optional[Path]:
 
 
 def same_database(first: URL, second: URL) -> bool:
+    """True if two addresses are one database."""
     file_a, file_b = sqlite_file(first), sqlite_file(second)
     if file_a is not None or file_b is not None:
         return file_a == file_b  # `./var/x.db` and `var/x.db` are one file

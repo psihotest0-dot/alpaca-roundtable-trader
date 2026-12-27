@@ -1,3 +1,5 @@
+"""Every setting of the bot, read from the environment and `.env` and checked at start."""
+
 import math
 import re
 from typing import Literal
@@ -10,6 +12,8 @@ LOG_LEVELS = ("DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL")
 
 
 class Settings(BaseSettings):
+    """The settings; a value that makes no sense stops the start."""
+
     alpaca_api_key: SecretStr
     alpaca_secret_key: SecretStr
     data_feed: str = "iex"
@@ -186,6 +190,7 @@ class Settings(BaseSettings):
     @field_validator("log_level")
     @classmethod
     def check_log_level(cls, v: str) -> str:
+        """The level in capitals, if logging knows it."""
         level = v.strip().upper()
         if level not in LOG_LEVELS:
             raise ValueError(f"LOG_LEVEL must be one of {', '.join(LOG_LEVELS)}")
@@ -194,6 +199,7 @@ class Settings(BaseSettings):
     @field_validator("is_paper")
     @classmethod
     def check_is_paper(cls, v: bool) -> bool:
+        """Refuses live trading."""
         if v is False:
             raise ValueError("Live trading is not supported. IS_PAPER must be true.")
         return v
@@ -257,6 +263,7 @@ class Settings(BaseSettings):
     )
     @classmethod
     def check_finite_pct(cls, v: float) -> float:
+        """Refuses NaN and infinity."""
         if math.isnan(v) or math.isinf(v):
             raise ValueError("Percentage must be a finite number.")
         return v
@@ -264,6 +271,7 @@ class Settings(BaseSettings):
     @field_validator("watchlist")
     @classmethod
     def check_watchlist(cls, v: str) -> str:
+        """The symbols in capitals, once each; only letters and digits."""
         if not v:
             return ""
         symbols = [s.strip().upper() for s in v.split(",") if s.strip()]
