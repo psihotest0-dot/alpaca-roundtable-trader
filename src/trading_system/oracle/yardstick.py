@@ -36,6 +36,8 @@ import numpy as np
 import numpy.typing as npt
 import pandas as pd
 
+from trading_system.common.text import percent
+from trading_system.data.bars import utc_stamp
 from trading_system.oracle.facts import FACTS_EVENT
 from trading_system.oracle.judge import (
     CONTROL_MAX_T,
@@ -46,7 +48,6 @@ from trading_system.oracle.judge import (
     Counts,
     _looks_taken,
     _new_york_day,
-    _utc_stamp,
     assign_periods,
     collect,
     count,
@@ -182,8 +183,8 @@ def _facts_of_answer(
 ) -> Optional[dict[str, Any]]:
     """The newest row from before the answer: a signal put on HOLD can be asked about again, and each
     question has a row of its own."""
-    before = [r for r in rows if _utc_stamp(r["asked_at"]) <= decided_at]
-    return max(before, key=lambda r: _utc_stamp(r["asked_at"])) if before else None
+    before = [r for r in rows if utc_stamp(r["asked_at"]) <= decided_at]
+    return max(before, key=lambda r: utc_stamp(r["asked_at"])) if before else None
 
 
 def read_sample(
@@ -196,11 +197,11 @@ def read_sample(
     mapping, current, ordered = assign_periods(everything)
     in_period = {k: e for k, e in everything.items() if current is None or mapping[k] == current}
     rows = _facts_by_signal(audit, now)
-    began = min((_utc_stamp(r["asked_at"]) for group in rows.values() for r in group), default=None)
+    began = min((utc_stamp(r["asked_at"]) for group in rows.values() for r in group), default=None)
     facts: dict[str, dict[str, Any]] = {}
     without = 0
     for signal_id, entry in in_period.items():
-        decided = _utc_stamp(entry["decided_at"])
+        decided = utc_stamp(entry["decided_at"])
         found = _facts_of_answer(rows.get(signal_id, ()), decided)
         if found is not None:
             facts[signal_id] = found
@@ -211,7 +212,7 @@ def read_sample(
         Asked(
             signal_id=signal_id,
             symbol=str(entry["symbol"]),
-            decided_at=_utc_stamp(entry["decided_at"]),
+            decided_at=utc_stamp(entry["decided_at"]),
             model_takes=bool(entry["final"] and entry["verdict"] == "APPROVE"),
             rule_takes=rule_takes(facts[signal_id]),
         )
@@ -470,7 +471,7 @@ def judge_yardstick(
     """Questions C and D for the current period, in that order, on one reading of the sample."""
     sample = read_sample(session_factory, oracle_repo, audit, now)
     since = min((a.decided_at for a in sample.asked), default=pd.Timestamp(now))
-    yardstick = Yardstick(bars, _utc_stamp(since) - READ_BEFORE)
+    yardstick = Yardstick(bars, utc_stamp(since) - READ_BEFORE)
     return (
         _judge(QUESTION_C, sample, yardstick, audit, now),
         _judge(QUESTION_D, sample, yardstick, audit, now),
@@ -480,14 +481,10 @@ def judge_yardstick(
 # ------------------------------------------------------------------------------- the text
 
 
-def _pct(value: float) -> str:
-    return "n/a" if not math.isfinite(value) else f"{value * 100:+.2f}%"
-
-
 def _say(name: str, d: Difference, sides: tuple[str, str]) -> str:
     return (
-        f"  {name}: {sides[0]} {_pct(d.taken_mean)}, {sides[1]} {_pct(d.other_mean)}; "
-        f"difference {_pct(d.edge)}, t by day {d.t:.1f}"
+        f"  {name}: {sides[0]} {percent(d.taken_mean)}, {sides[1]} {percent(d.other_mean)}; "
+        f"difference {percent(d.edge)}, t by day {d.t:.1f}"
     )
 
 
@@ -497,7 +494,7 @@ def _format_look(j: YardstickJudgement, sides: tuple[str, str]) -> list[str]:
     look = j.look
     lines = [_say("one session, minus SPY", look.session, sides)]
     lines.append(
-        f"  first half {_pct(look.first_half)}, second half {_pct(look.second_half)}; "
+        f"  first half {percent(look.first_half)}, second half {percent(look.second_half)}; "
         f"control t {look.control_t:.1f}"
     )
     for bars, difference in look.described.items():

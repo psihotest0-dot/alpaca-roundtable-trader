@@ -25,6 +25,7 @@ from typing import Callable, Optional, Sequence
 import numpy as np
 import pandas as pd
 
+from trading_system.common.text import percent, t_text
 from trading_system.data.universe import MARKET_SYMBOL, observation_universe
 from trading_system.research.measure import (
     CRITERIA_MIN_INDEPENDENT_EVENTS,
@@ -313,14 +314,6 @@ def record_intraday_trial(
     )
 
 
-def _pct(value: float, digits: int = 2) -> str:
-    return "n/a" if not np.isfinite(value) else f"{value * 100:+.{digits}f}%"
-
-
-def _t(value: float) -> str:
-    return "n/a" if not np.isfinite(value) else f"{value:.1f}"
-
-
 def format_intraday(m: IntradayMeasurement) -> str:
     lines = [f"{m.signal}: {DESCRIPTIONS.get(m.signal, '')}"]
     if not m.usable:
@@ -329,12 +322,14 @@ def format_intraday(m: IntradayMeasurement) -> str:
     v = m.vs_universe
     lines += [
         f"  {m.first} to {m.last}: {m.days_with_signal} days with a signal, {m.events:,} stock-events",
-        f"  stocks that were on: {_pct(m.signal_mean)} on average from entry to close; all stocks "
-        f"over the same windows: {_pct(m.universe_mean)}",
-        f"  vs all stocks   {_pct(v.mean)} per day  t {_t(v.t)}  positive on {v.positive * 100:.0f}% of days",
-        f"  net of {m.cost * 100:.2f}% cost  {_pct(m.net.mean)} per day  t {_t(m.net.t)}",
+        f"  stocks that were on: {percent(m.signal_mean)} on average from entry to close; all stocks "
+        f"over the same windows: {percent(m.universe_mean)}",
+        f"  vs all stocks   {percent(v.mean)} per day  t {t_text(v.t)}  positive on {v.positive * 100:.0f}% of days",
+        f"  net of {m.cost * 100:.2f}% cost  {percent(m.net.mean)} per day  t {t_text(m.net.t)}",
         "  by month (net): "
-        + "  ".join(f"{s.label} {_pct(s.mean, 1)} (t {_t(s.t)}, {s.dates}d)" for s in m.by_month),
+        + "  ".join(
+            f"{s.label} {percent(s.mean, 1)} (t {t_text(s.t)}, {s.dates}d)" for s in m.by_month
+        ),
     ]
     c = m.criteria
 

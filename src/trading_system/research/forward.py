@@ -33,6 +33,7 @@ from zoneinfo import ZoneInfo
 import numpy as np
 import pandas as pd
 
+from trading_system.common.text import percent, t_text
 from trading_system.data.universe import MARKET_SYMBOL, research_universe
 from trading_system.research.measure import Measurement, measure
 from trading_system.research.panel import Panel, build_panel, frames_from_stored
@@ -341,14 +342,6 @@ def _verdict(signal: str, m: Measurement, elapsed: int) -> str:
     return "pass" if ok else "no pass"
 
 
-def _pct(value: float, digits: int = 2) -> str:
-    return "n/a" if not np.isfinite(value) else f"{value * 100:+.{digits}f}%"
-
-
-def _t(value: float) -> str:
-    return "n/a" if not np.isfinite(value) else f"{value:.1f}"
-
-
 def format_report(report: ForwardReport) -> str:
     lines = [
         f"Forward test since {report.start} (docs/strategy-research-plan.md, section 10)",
@@ -365,8 +358,8 @@ def format_report(report: ForwardReport) -> str:
             continue
         lines.append(
             f"  {v.label}: {m.vs_universe.dates} matured day(s), vs all stocks "
-            f"{_pct(m.vs_universe.mean)} (t {_t(m.vs_universe.t)}), net {_pct(m.net.mean)} "
-            f"(t {_t(m.net.t)}), vs SPY {_pct(m.vs_market.mean)}  [{v.verdict}]"
+            f"{percent(m.vs_universe.mean)} (t {t_text(m.vs_universe.t)}), net {percent(m.net.mean)} "
+            f"(t {t_text(m.net.t)}), vs SPY {percent(m.vs_market.mean)}  [{v.verdict}]"
         )
     if report.overlap is not None:
         days, share = report.overlap

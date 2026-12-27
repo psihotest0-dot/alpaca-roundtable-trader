@@ -24,6 +24,7 @@ from typing import Optional
 import numpy as np
 import pandas as pd
 
+from trading_system.common.text import percent, t_text
 from trading_system.research.panel import HOLDOUT_START, Panel
 from trading_system.research.stats import hac_mean
 
@@ -231,14 +232,6 @@ def _criteria(
     )
 
 
-def _pct(value: float, digits: int = 2) -> str:
-    return "n/a" if not np.isfinite(value) else f"{value * 100:+.{digits}f}%"
-
-
-def _t(value: float) -> str:
-    return "n/a" if not np.isfinite(value) else f"{value:.1f}"
-
-
 def format_measurement(m: Measurement) -> str:
     asset, market = m.rules.asset, m.rules.market
     lines = [
@@ -252,14 +245,15 @@ def format_measurement(m: Measurement) -> str:
     lines += [
         f"  {m.first} to {m.last}: {v.dates:,} days with a signal, {v.events:,} "
         f"{asset.rstrip('s')}-events (about {m.independent_events:,.0f} that do not overlap)",
-        f"  {asset} that were on: {_pct(m.signal_mean)} on average; all {asset}: "
-        f"{_pct(m.universe_mean)}",
-        f"  vs all {asset}   {_pct(v.mean)} per day  t {_t(v.t)}  "
+        f"  {asset} that were on: {percent(m.signal_mean)} on average; all {asset}: "
+        f"{percent(m.universe_mean)}",
+        f"  vs all {asset}   {percent(v.mean)} per day  t {t_text(v.t)}  "
         f"positive on {v.positive * 100:.0f}% of days",
-        f"  vs {market}".ljust(18) + f"{_pct(m.vs_market.mean)} per day  t {_t(m.vs_market.t)}",
-        f"  net of {m.cost * 100:.2f}% cost  {_pct(m.net.mean)} per day  t {_t(m.net.t)}",
+        f"  vs {market}".ljust(18)
+        + f"{percent(m.vs_market.mean)} per day  t {t_text(m.vs_market.t)}",
+        f"  net of {m.cost * 100:.2f}% cost  {percent(m.net.mean)} per day  t {t_text(m.net.t)}",
         "  by year (net):  "
-        + "  ".join(f"{s.label} {_pct(s.mean, 1)} (t {_t(s.t)})" for s in m.by_year),
+        + "  ".join(f"{s.label} {percent(s.mean, 1)} (t {t_text(s.t)})" for s in m.by_year),
     ]
     if m.rules.need_one_off and m.panel_days:
         lines.append(
@@ -267,7 +261,7 @@ def format_measurement(m: Measurement) -> str:
             f"the others had too few {asset} on, none off, or no window"
         )
     for s in m.by_regime:
-        lines.append(f"  {s.label}: {_pct(s.mean)} net, t {_t(s.t)}, {s.dates:,} days")
+        lines.append(f"  {s.label}: {percent(s.mean)} net, t {t_text(s.t)}, {s.dates:,} days")
     c = m.criteria
 
     def mark(ok: bool) -> str:

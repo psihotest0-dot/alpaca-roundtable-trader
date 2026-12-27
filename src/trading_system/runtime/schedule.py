@@ -9,6 +9,7 @@ from datetime import datetime, time, timedelta, timezone
 import numpy as np
 import pandas as pd
 
+from trading_system.common.times import aware
 from trading_system.data.alpaca_data import FIFTEEN_MINUTES
 from trading_system.risk.daily_equity import MARKET_TZ
 
@@ -17,16 +18,12 @@ SESSION_OPEN = time(9, 30)
 SESSION_CLOSE = time(16, 0)
 
 
-def _utc(moment: datetime) -> datetime:
-    return moment.replace(tzinfo=timezone.utc) if moment.tzinfo is None else moment
-
-
 def bar_boundary(now: datetime) -> datetime:
     """The latest bar boundary: `now` rounded down to a multiple of the bar length (UTC; the
     US exchange's offset from UTC is a whole number of hours, so its boundaries agree). The bar
     that ended there is the newest closed bar."""
     step = int(BAR.total_seconds())
-    seconds = int(_utc(now).timestamp())
+    seconds = int(aware(now).timestamp())
     return datetime.fromtimestamp(seconds - seconds % step, timezone.utc)
 
 
@@ -40,7 +37,7 @@ def is_regular_session(moment: datetime) -> bool:
     including) 16:00 New York time. The live loop looks for entries only then, and the
     backtest follows it. Holidays and early closes are not known here: there are simply no
     bars on those days (or after the early close)."""
-    local = _utc(moment).astimezone(MARKET_TZ)
+    local = aware(moment).astimezone(MARKET_TZ)
     return local.weekday() < 5 and SESSION_OPEN <= local.time() < SESSION_CLOSE
 
 

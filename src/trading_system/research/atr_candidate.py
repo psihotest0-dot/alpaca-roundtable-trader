@@ -38,6 +38,7 @@ import pandas as pd
 from trading_system.backtest.analysis import t_statistic
 from trading_system.backtest.models import ShadowTrade
 from trading_system.backtest.shadow import SignalToPlay, play_out
+from trading_system.common.text import percent
 from trading_system.research.anatomy import Columns, SplitResult
 from trading_system.research.candidates import (
     CONTROL,
@@ -305,10 +306,6 @@ def judge_paired_exit(
     return said(verdict, reason, detail, columns, splits)
 
 
-def _pct(value: float) -> str:
-    return "n/a" if not np.isfinite(value) else f"{value * 100:+.2f}%"
-
-
 def format_atr_exit(j: AtrJudgement) -> str:
     return format_paired_exit(
         j,
@@ -331,15 +328,15 @@ def format_paired_exit(j: AtrJudgement, title: str, unplayed: str = "") -> str:
     d = j.detail
     if d is not None:
         lines += [
-            f"  candidate {_pct(d.mean)} per trade (t {d.t:.1f}); live exit {_pct(d.fixed_mean)}; "
-            f"paired difference {_pct(d.difference)} (paired t {d.paired_t:.1f})",
-            f"  first half {_pct(d.halves[0])} (difference {_pct(d.half_differences[0])}), second "
-            f"half {_pct(d.halves[1])} (difference {_pct(d.half_differences[1])}); t of the daily "
+            f"  candidate {percent(d.mean)} per trade (t {d.t:.1f}); live exit {percent(d.fixed_mean)}; "
+            f"paired difference {percent(d.difference)} (paired t {d.paired_t:.1f})",
+            f"  first half {percent(d.halves[0])} (difference {percent(d.half_differences[0])}), second "
+            f"half {percent(d.halves[1])} (difference {percent(d.half_differences[1])}); t of the daily "
             f"means {d.daily_t:.1f} over {d.days_with_trades} days",
             f"  not criteria: spread of a trade {d.spread[0] * 100:.2f}% live exit, "
             f"{d.spread[1] * 100:.2f}% candidate; median hours held {d.median_hours[0]:.0f} / "
             f"{d.median_hours[1]:.0f}; still open {d.still_open[0]:.0%} / {d.still_open[1]:.0%}; "
-            f"worst trade {_pct(d.worst[0])} / {_pct(d.worst[1])}",
+            f"worst trade {percent(d.worst[0])} / {percent(d.worst[1])}",
         ]
         if j.columns is not None:
             lines += [

@@ -38,6 +38,7 @@ from alpaca.common.exceptions import APIError
 from alpaca.trading.enums import OrderSide, TimeInForce
 from alpaca.trading.requests import LimitOrderRequest, MarketOrderRequest, StopOrderRequest
 
+from trading_system.common.text import enum_text
 from trading_system.data.live_price import UnusableLivePrice, check_live_price
 from trading_system.data.universe import MARKET_SYMBOL, observation_universe
 from trading_system.domain.enums import OracleVerdict
@@ -93,10 +94,6 @@ LOOK_GAP = timedelta(seconds=30)
 BASELINE_EVENT = "fractional_baseline"
 CYCLE_EVENT = "fractional_cycle"
 ENTRY_UNANSWERED_EVENT = "fractional_entry_unanswered"
-
-
-def _text(value: Any) -> str:
-    return str(getattr(value, "value", value)).lower()
 
 
 def _decimal(value: Any, what: str) -> Decimal:
@@ -583,7 +580,7 @@ class FractionalCycle:
         account = self.broker.get_account()
         positions = list(self.broker.get_positions())
         orders = list(self.broker.get_open_orders())
-        pending = [o for o in orders if _text(o.side) == "buy"]
+        pending = [o for o in orders if enum_text(o.side) == "buy"]
         if any(o.symbol == symbol for o in pending) or any(p.symbol == symbol for p in positions):
             raise Refused("a position or an entry for the symbol exists")
 
@@ -633,7 +630,7 @@ class FractionalCycle:
             fresh = self.broker.get_order_by_id(str(order.id))
             if first_seen is None and Decimal(str(getattr(fresh, "filled_qty", None) or "0")) > 0:
                 first_seen = self._clock()
-            if _text(fresh.status) in DONE_STATUSES:
+            if enum_text(fresh.status) in DONE_STATUSES:
                 break
         filled = _decimal(getattr(fresh, "filled_qty", None) or "0", "filled quantity")
         if filled > 0:
@@ -643,7 +640,7 @@ class FractionalCycle:
                 {
                     "symbol": order.symbol,
                     "order_id": str(order.id),
-                    "status": _text(fresh.status),
+                    "status": enum_text(fresh.status),
                     "filled_qty": str(filled),
                     "filled_avg_price": str(average),
                     "limit_price": str(limit),
@@ -661,7 +658,7 @@ class FractionalCycle:
                 # (until 2026-12-22 the gap was counted from it). Alpaca's clock may be a little ahead.
                 self._unprotected_since.setdefault(order.symbol, min(moment, self._clock()))
             self._manage_positions(self._clock())
-        return _text(fresh.status)
+        return enum_text(fresh.status)
 
     # ------------------------------------------------------------------ housekeeping
 
@@ -703,7 +700,7 @@ class FractionalCycle:
 
     def _cancel_stale_entries(self, now: datetime) -> None:
         for order in self.broker.get_open_orders():
-            if _text(order.side) != "buy":
+            if enum_text(order.side) != "buy":
                 continue
             placed = _when(order)
             if placed is None or now - placed < ENTRY_MAX_AGE:
@@ -732,7 +729,7 @@ class FractionalCycle:
         rests = [
             o
             for o in orders
-            if _text(o.side) == "buy" and o.symbol in {p.symbol for p in positions}
+            if enum_text(o.side) == "buy" and o.symbol in {p.symbol for p in positions}
         ]
         still_buying = {o.symbol for o in rests if not self._cancel_entry_rest(o, now)}
         if rests:  # more may have filled before the cancellation
@@ -847,7 +844,7 @@ class FractionalCycle:
         for order in stops:
             standing = _decimal(order.stop_price, f"the stop price of {symbol}")
             # Alpaca replaces only an order it has fully taken in
-            if _text(order.status) != "new" or stop < standing * (1 + MIN_STOP_RAISE):
+            if enum_text(order.status) != "new" or stop < standing * (1 + MIN_STOP_RAISE):
                 continue
             details = {
                 "symbol": symbol,
@@ -872,7 +869,7 @@ class FractionalCycle:
         passing = _may_pass(error)
         self._raise_after[symbol] = now + (TRANSIENT_RETRY if passing else REFUSED_RETRY)
         try:
-            status = _text(self.broker.get_order_by_id(order_id).status)
+            status = enum_text(self.broker.get_order_by_id(order_id).status)
         except Exception:
             status = "unknown"
         if status in (*DONE_STATUSES, "replaced"):
@@ -898,22 +895,22 @@ class FractionalCycle:
                 logger.warning(f"Could not cancel the rest of the entry {order.symbol}: {e}")
             for _ in range(CANCEL_POLLS):
                 fresh = self.broker.get_order_by_id(order_id)
-                if _text(fresh.status) in DONE_STATUSES:
+                if enum_text(fresh.status) in DONE_STATUSES:
                     break
                 self._sleep(CANCEL_POLL_SECONDS)
         except Exception as e:  # the other positions still have to be looked after
             logger.warning(f"Could not read the entry {order.symbol} after its cancellation: {e}")
-        if _text(fresh.status) not in DONE_STATUSES:
+        if enum_text(fresh.status) not in DONE_STATUSES:
             self._journal(
                 "fractional_entry_rest_waiting",
-                {"symbol": order.symbol, "order_id": order_id, "status": _text(fresh.status)},
+                {"symbol": order.symbol, "order_id": order_id, "status": enum_text(fresh.status)},
                 now,
             )
             logger.warning(
                 f"The rest of the entry {order.symbol} still stands; no stop goes on yet."
             )
             return False
-        if _text(fresh.status) != "filled":
+        if enum_text(fresh.status) != "filled":
             self._journal(
                 "fractional_entry_rest_cancelled",
                 {
@@ -1062,7 +1059,7 @@ class FractionalCycle:
             holding = [
                 o
                 for o in self.broker.get_open_orders()
-                if o.symbol == symbol and _text(o.side) == "sell"
+                if o.symbol == symbol and enum_text(o.side) == "sell"
             ]
             if not holding:
                 break

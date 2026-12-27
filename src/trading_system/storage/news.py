@@ -13,7 +13,7 @@ publication time copied in, so that "this symbol, in this window" is one range o
 """
 
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta
 from typing import Optional, Sequence
 
 from sqlalchemy import (
@@ -39,6 +39,7 @@ from sqlalchemy.orm import (
     sessionmaker,
 )
 
+from trading_system.common.times import aware, to_utc
 from trading_system.storage.database import (
     get_engine,
     get_session_factory,
@@ -117,17 +118,6 @@ class SaveReport:
     unchanged: int = 0
 
 
-def _utc(moment: datetime) -> datetime:
-    """Times go into SQLite as the fields they have, so they must be UTC first."""
-    aware = moment if moment.tzinfo is not None else moment.replace(tzinfo=timezone.utc)
-    return aware.astimezone(timezone.utc)
-
-
-def _as_utc(moment: datetime) -> datetime:
-    """A time read back from SQLite (naive UTC) as an aware one."""
-    return moment if moment.tzinfo is not None else moment.replace(tzinfo=timezone.utc)
-
-
 class NewsRepository:
     def __init__(self, session_factory: "sessionmaker[Session]"):
         self._session_factory = session_factory
@@ -150,13 +140,13 @@ class NewsRepository:
                         NewsArticleModel.id.in_(ids[at : at + _CHUNK])
                     )
                 ).all()
-                known.update({row[0]: _as_utc(row[1]) for row in rows})
+                known.update({row[0]: aware(row[1]) for row in rows})
 
             for item_id, item in latest.items():
                 if item_id not in known:
                     session.execute(insert(NewsArticleModel), [self._row(item, seen_at)])
                     report.new += 1
-                elif _utc(item.updated_at) > known[item_id]:
+                elif to_utc(item.updated_at) > known[item_id]:
                     values = self._row(item, seen_at)
                     del values["first_seen_at"]  # the first sight stays the first sight
                     session.execute(
@@ -179,7 +169,7 @@ class NewsRepository:
                             {
                                 "article_id": item_id,
                                 "symbol": symbol,
-                                "created_at": _utc(item.created_at),
+                                "created_at": to_utc(item.created_at),
                             }
                             for symbol in symbols
                         ],
@@ -197,9 +187,9 @@ class NewsRepository:
             "content_truncated": item.content_truncated,
             "url": item.url,
             "author": item.author,
-            "created_at": _utc(item.created_at),
-            "updated_at": _utc(item.updated_at),
-            "first_seen_at": _utc(seen_at),
+            "created_at": to_utc(item.created_at),
+            "updated_at": to_utc(item.updated_at),
+            "first_seen_at": to_utc(seen_at),
         }
 
     def for_symbol(
@@ -218,7 +208,7 @@ class NewsRepository:
         `max_symbols` leaves out round-ups that name more symbols than that. `seen_by` also
         requires that we had stored the article by `before`: what was known then, not what was
         published then (articles filled in afterwards have a later `first_seen_at`)."""
-        upper = _utc(before)
+        upper = to_utc(before)
         query = (
             select(NewsArticleModel)
             .join(NewsSymbolModel, NewsSymbolModel.article_id == NewsArticleModel.id)
@@ -260,8 +250,8 @@ class NewsRepository:
                     summary=a.summary,
                     content=a.content,
                     url=a.url,
-                    created_at=_as_utc(a.created_at),
-                    first_seen_at=_as_utc(a.first_seen_at),
+                    created_at=aware(a.created_at),
+                    first_seen_at=aware(a.first_seen_at),
                     symbols=tuple(by_article.get(a.id, [])),
                 )
                 for a in articles
@@ -273,7 +263,7 @@ class NewsRepository:
             newest: Optional[datetime] = session.execute(
                 select(func.max(NewsArticleModel.created_at))
             ).scalar_one()
-        return None if newest is None else _as_utc(newest)
+        return None if newest is None else aware(newest)
 
     def count(self) -> int:
         with self._session_factory() as session:

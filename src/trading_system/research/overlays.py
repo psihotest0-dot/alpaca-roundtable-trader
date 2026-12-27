@@ -36,6 +36,8 @@ import pandas as pd
 
 from trading_system.backtest.analysis import t_statistic, welch_t
 from trading_system.backtest.shadow import BAR, SignalToPlay, play_out
+from trading_system.common.text import percent
+from trading_system.data.bars import utc_stamp
 from trading_system.research.candidates import (
     CONTROL,
     DAILY_T,
@@ -46,7 +48,6 @@ from trading_system.research.candidates import (
     MAX_LOOKS,
     MIN_RUN_DAYS,
     MIN_TRADES,
-    _utc,
     mature_signals,
 )
 from trading_system.research.context import contexts_by_bar
@@ -146,7 +147,7 @@ def _rows(
     )
     rows = []
     for t in played:
-        entry = _utc(t.entry_time)
+        entry = utc_stamp(t.entry_time)
         # play_out enters at the open of the bar after the signal's (as in research/candidates.py)
         context = contexts.get((t.symbol, (entry - BAR).isoformat()), {})
         rows.append(
@@ -399,10 +400,6 @@ def judge_overlays(
 # ----------------------------------------------------------------------------------- printing
 
 
-def _pct(value: float) -> str:
-    return "n/a" if not np.isfinite(value) else f"{value * 100:+.2f}%"
-
-
 def format_overlays(results: Sequence[OverlayJudgement]) -> str:
     lines = [
         "Variants 21 to 23 (plan section 17): views over the recorded signals of the observer, "
@@ -421,15 +418,15 @@ def format_overlays(results: Sequence[OverlayJudgement]) -> str:
         if d is None:
             continue
         lines += [
-            f"    candidate {_pct(d.mean)} per trade (t {d.t:.1f}); {r.comparison_name} "
-            f"{_pct(d.comparison_mean)}; difference {_pct(d.difference)} (t {d.difference_t:.1f})",
-            f"    first half {_pct(d.halves[0])} (difference {_pct(d.half_differences[0])}), second "
-            f"half {_pct(d.halves[1])} (difference {_pct(d.half_differences[1])}); t of the daily "
+            f"    candidate {percent(d.mean)} per trade (t {d.t:.1f}); {r.comparison_name} "
+            f"{percent(d.comparison_mean)}; difference {percent(d.difference)} (t {d.difference_t:.1f})",
+            f"    first half {percent(d.halves[0])} (difference {percent(d.half_differences[0])}), second "
+            f"half {percent(d.halves[1])} (difference {percent(d.half_differences[1])}); t of the daily "
             f"means {d.daily_t:.1f} over {d.days_with_trades} days; {d.still_open} trades still "
             "open, valued at the last close",
             f"    not criteria: spread of a trade {d.spread[0] * 100:.2f}% candidate, "
-            f"{d.spread[1] * 100:.2f}% comparison; worst trade {_pct(d.worst[0])} / "
-            f"{_pct(d.worst[1])}; share of stop exits {d.stop_share[0]:.0%} / {d.stop_share[1]:.0%}",
+            f"{d.spread[1] * 100:.2f}% comparison; worst trade {percent(d.worst[0])} / "
+            f"{percent(d.worst[1])}; share of stop exits {d.stop_share[0]:.0%} / {d.stop_share[1]:.0%}",
             "    This was a LOOK: it is written to the journal and cannot be repeated for the same "
             "sample.",
         ]

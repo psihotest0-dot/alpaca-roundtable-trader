@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from decimal import ROUND_DOWN, ROUND_FLOOR, Decimal
 from typing import Any, Iterable
 
+from trading_system.common.text import enum_text
 from trading_system.risk.entry_plan import (
     MIN_LEG_DISTANCE,
     InvalidEntryPlan,
@@ -157,15 +158,11 @@ def target_price_for(average_entry: Decimal, take_profit_pct: Decimal) -> Decima
     return average_entry * (1 + take_profit_pct)
 
 
-def _text(value: Any) -> str:
-    return str(getattr(value, "value", value)).lower()
-
-
 def _is_live_stop(order: Any) -> bool:
     return (
-        _text(order.side) == "sell"
-        and _text(order.type) in ("stop", "stop_limit")
-        and _text(order.status) in LIVE_STOP_STATUSES
+        enum_text(order.side) == "sell"
+        and enum_text(order.type) in ("stop", "stop_limit")
+        and enum_text(order.status) in LIVE_STOP_STATUSES
     )
 
 

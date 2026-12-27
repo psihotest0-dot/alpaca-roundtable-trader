@@ -43,6 +43,8 @@ import pandas as pd
 from trading_system.backtest.analysis import t_statistic, welch_t
 from trading_system.backtest.models import ShadowTrade
 from trading_system.backtest.shadow import BAR, SignalToPlay, play_out
+from trading_system.common.text import percent
+from trading_system.data.bars import utc_stamp
 from trading_system.domain.models import StrategySignal
 from trading_system.observability import metrics
 from trading_system.research import anatomy
@@ -87,11 +89,6 @@ EPOCH = datetime(2000, 1, 1, tzinfo=timezone.utc)
 # ---------------------------------------------------------------------------- recording
 
 
-def _utc(instant: Any) -> pd.Timestamp:
-    stamp = pd.Timestamp(instant)
-    return stamp.tz_localize("UTC") if stamp.tzinfo is None else stamp.tz_convert("UTC")
-
-
 def journal_signal(
     audit: AuditRepository, strategy: str, signal: StrategySignal, when: datetime
 ) -> None:
@@ -102,7 +99,7 @@ def journal_signal(
             "version": signal.version,
             "signal_id": signal.signal_id,
             "symbol": signal.symbol,
-            "closed_bar": _utc(signal.closed_bar_timestamp).isoformat(),
+            "closed_bar": utc_stamp(signal.closed_bar_timestamp).isoformat(),
         },
         when=when,
     )
@@ -160,7 +157,7 @@ def journalled_signals(audit: AuditRepository, now: datetime) -> dict[str, list[
     out: dict[str, dict[tuple[str, pd.Timestamp], SignalToPlay]] = {}
     for _, details in audit.events(CANDIDATE_EVENT, EPOCH, now + timedelta(days=1)):
         strategy = str(details["strategy"])
-        closed = _utc(details["closed_bar"])
+        closed = utc_stamp(details["closed_bar"])
         key = (str(details["symbol"]), closed)
         out.setdefault(strategy, {}).setdefault(
             key, SignalToPlay(str(details["signal_id"]), key[0], closed, strategy)
@@ -198,14 +195,14 @@ class TradeColumns:
             self._contexts = contexts_by_bar(self.audit, self.now)
         trades: list[anatomy.Trade] = []
         for t in played:
-            entry = _utc(t.entry_time)
+            entry = utc_stamp(t.entry_time)
             signal_bar = entry - BAR  # play_out enters at the open of the bar after the signal's
             trades.append(
                 anatomy.Trade(
                     symbol=t.symbol,
                     entry_time=entry.to_pydatetime(),
                     entry_price=float(t.entry_price),
-                    exit_time=_utc(t.exit_time).to_pydatetime(),
+                    exit_time=utc_stamp(t.exit_time).to_pydatetime(),
                     exit_price=float(t.exit_price),
                     exit_reason=_REASONS.get(t.exit_reason, anatomy.OTHER),
                     quantity=1.0,  # a played-out trade has no size; nothing here uses it
@@ -330,7 +327,7 @@ def _trades(
     played = sorted(
         play_out(signals, bars, settings, one_at_a_time=True).trades, key=lambda t: t.entry_time
     )
-    trades = [(_utc(t.entry_time), t.pnl_pct, t.exit_reason == "OPEN") for t in played]
+    trades = [(utc_stamp(t.entry_time), t.pnl_pct, t.exit_reason == "OPEN") for t in played]
     return trades, len(signals), played
 
 
@@ -489,10 +486,6 @@ def judge_candidates(
     return Judgement(days, broken, len(control_trades), tuple(results))
 
 
-def _pct(value: float) -> str:
-    return "n/a" if not np.isfinite(value) else f"{value * 100:+.2f}%"
-
-
 def format_candidates(j: Judgement) -> str:
     lines = [
         "The candidates run forward in time in the observer (no orders, no Oracle question); "
@@ -510,11 +503,11 @@ def format_candidates(j: Judgement) -> str:
         d = r.detail
         if d is not None:
             lines += [
-                f"    mean net trade {_pct(d.mean)} (t {d.t:.1f}); control {_pct(d.control_mean)} "
-                f"({d.control_trades} trades); difference {_pct(d.difference)} (Welch t "
+                f"    mean net trade {percent(d.mean)} (t {d.t:.1f}); control {percent(d.control_mean)} "
+                f"({d.control_trades} trades); difference {percent(d.difference)} (Welch t "
                 f"{d.difference_t:.1f})",
-                f"    first half {_pct(d.halves[0])} (vs control {_pct(d.half_differences[0])}), second "
-                f"half {_pct(d.halves[1])} (vs control {_pct(d.half_differences[1])}); t of the "
+                f"    first half {percent(d.halves[0])} (vs control {percent(d.half_differences[0])}), second "
+                f"half {percent(d.halves[1])} (vs control {percent(d.half_differences[1])}); t of the "
                 f"daily means {d.daily_t:.1f} over {d.days_with_trades} days; {d.open_trades} "
                 "trades still open, valued at the last close",
             ]

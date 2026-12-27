@@ -40,78 +40,43 @@ class RiskEngine:
 
         # 1. State and Snapshot validations
         if state.is_trading_halted:
-            return RiskDecision(
-                signal_id=signal.signal_id or "",
-                approved=False,
-                reasoning="Trading is manually halted.",
-            ), None
+            return _refused(signal, "Trading is manually halted."), None
 
         if signal.expires_at and signal.expires_at < now:
-            return RiskDecision(
-                signal_id=signal.signal_id or "",
-                approved=False,
-                reasoning="Signal is stale/expired.",
-            ), None
+            return _refused(signal, "Signal is stale/expired."), None
 
         if current_price <= 0:
-            return RiskDecision(
-                signal_id=signal.signal_id or "", approved=False, reasoning="Invalid current price."
-            ), None
+            return _refused(signal, "Invalid current price."), None
 
         if signal.direction != SignalDirection.LONG:
-            return RiskDecision(
-                signal_id=signal.signal_id or "",
-                approved=False,
-                reasoning="Only LONG signals are supported in MVP.",
-            ), None
+            return _refused(signal, "Only LONG signals are supported in MVP."), None
 
         if account.equity <= 0:
-            return RiskDecision(
-                signal_id=signal.signal_id or "",
-                approved=False,
-                reasoning="Account equity is not positive.",
-            ), None
+            return _refused(signal, "Account equity is not positive."), None
 
         # 2. Daily Loss Guard
         if state.daily_start_equity is None:
-            return RiskDecision(
-                signal_id=signal.signal_id or "",
-                approved=False,
-                reasoning="Missing daily start equity.",
-            ), None
+            return _refused(signal, "Missing daily start equity."), None
 
         if state.daily_start_equity <= 0:
-            return RiskDecision(
-                signal_id=signal.signal_id or "",
-                approved=False,
-                reasoning="Invalid daily start equity.",
-            ), None
+            return _refused(signal, "Invalid daily start equity."), None
 
         # A baseline from an earlier day would silently measure today's loss against the
         # wrong number (yesterday's equity), e.g. when recording today's baseline failed.
         if not has_start_equity_for(state, trading_day(now)):
-            return RiskDecision(
-                signal_id=signal.signal_id or "",
-                approved=False,
-                reasoning="Daily start equity is not from today's trading day.",
-            ), None
+            return _refused(signal, "Daily start equity is not from today's trading day."), None
 
         daily_loss_pct = (state.daily_start_equity - account.equity) / state.daily_start_equity
         if daily_loss_pct >= Decimal(str(self.settings.max_daily_loss_pct)):
-            return RiskDecision(
-                signal_id=signal.signal_id or "",
-                approved=False,
-                reasoning=f"Daily loss guard breached: {daily_loss_pct:.4f} >= {self.settings.max_daily_loss_pct}",
+            return _refused(
+                signal,
+                f"Daily loss guard breached: {daily_loss_pct:.4f} >= {self.settings.max_daily_loss_pct}",
             ), None
 
         # 3. Analyze existing positions and orders
         symbol_has_position = any(p.symbol == signal.symbol for p in positions)
         if symbol_has_position:
-            return RiskDecision(
-                signal_id=signal.signal_id or "",
-                approved=False,
-                reasoning="Existing position for symbol.",
-            ), None
+            return _refused(signal, "Existing position for symbol."), None
 
         # Separate entries from exits
         # Child protective orders (exits) are usually SELL orders for LONG positions.
@@ -123,11 +88,7 @@ class RiskEngine:
             if order.side == OrderSide.BUY:
                 pending_entries.append(order)
                 if order.symbol == signal.symbol:
-                    return RiskDecision(
-                        signal_id=signal.signal_id or "",
-                        approved=False,
-                        reasoning="Pending entry order exists for symbol.",
-                    ), None
+                    return _refused(signal, "Pending entry order exists for symbol."), None
 
         # A pending entry without a limit or stop (a market order placed by someone else) has no
         # price here, and its exposure cannot be guessed from the price of a different stock.
@@ -135,19 +96,14 @@ class RiskEngine:
             {pe.symbol for pe in pending_entries if not (pe.limit_price or pe.stop_price)}
         )
         if unpriced:
-            return RiskDecision(
-                signal_id=signal.signal_id or "",
-                approved=False,
-                reasoning=f"Pending entry without a price for {', '.join(unpriced)}; exposure unknown.",
+            return _refused(
+                signal,
+                f"Pending entry without a price for {', '.join(unpriced)}; exposure unknown.",
             ), None
 
         # Check max open positions
         if len(positions) + len(pending_entries) >= self.settings.max_open_positions:
-            return RiskDecision(
-                signal_id=signal.signal_id or "",
-                approved=False,
-                reasoning="Max open positions limit reached.",
-            ), None
+            return _refused(signal, "Max open positions limit reached."), None
 
         # 4. Entry plan, sizing and initial limits
         # The prices are fixed first, and everything below is computed from these exact
@@ -160,11 +116,7 @@ class RiskEngine:
                 take_profit_pct=Decimal(str(self.settings.take_profit_pct)),
             )
         except InvalidEntryPlan as e:
-            return RiskDecision(
-                signal_id=signal.signal_id or "",
-                approved=False,
-                reasoning=f"Entry plan rejected: {e}",
-            ), None
+            return _refused(signal, f"Entry plan rejected: {e}"), None
 
         target_notional = account.equity * Decimal(str(self.settings.position_size_pct))
 
@@ -176,11 +128,7 @@ class RiskEngine:
         max_gross = account.equity * Decimal(str(self.settings.max_gross_exposure_pct))
         available_gross = max_gross - current_gross_exposure
         if available_gross <= 0:
-            return RiskDecision(
-                signal_id=signal.signal_id or "",
-                approved=False,
-                reasoning="Max gross exposure limit reached.",
-            ), None
+            return _refused(signal, "Max gross exposure limit reached."), None
 
         target_notional = min(target_notional, available_gross, account.buying_power)
 
@@ -190,11 +138,7 @@ class RiskEngine:
         quantity = Decimal(math.floor(raw_quantity))
 
         if quantity < 1:
-            return RiskDecision(
-                signal_id=signal.signal_id or "",
-                approved=False,
-                reasoning="Calculated quantity is less than 1.",
-            ), None
+            return _refused(signal, "Calculated quantity is less than 1."), None
 
         # 5. Risk calculations
         # Planned risk from entry to stop; positive, the plan guarantees stop < limit
@@ -209,10 +153,8 @@ class RiskEngine:
             # Downsize
             quantity = Decimal(math.floor(max_risk_per_trade / risk_per_share))
             if quantity < 1:
-                return RiskDecision(
-                    signal_id=signal.signal_id or "",
-                    approved=False,
-                    reasoning="Quantity < 1 after downsizing for max planned risk per trade.",
+                return _refused(
+                    signal, "Quantity < 1 after downsizing for max planned risk per trade."
                 ), None
             planned_risk = quantity * risk_per_share
 
@@ -239,19 +181,11 @@ class RiskEngine:
             # Try to downsize
             available_risk = max_total_risk - total_open_risk
             if available_risk <= 0:
-                return RiskDecision(
-                    signal_id=signal.signal_id or "",
-                    approved=False,
-                    reasoning="Max total planned open risk limit reached.",
-                ), None
+                return _refused(signal, "Max total planned open risk limit reached."), None
 
             quantity = Decimal(math.floor(available_risk / risk_per_share))
             if quantity < 1:
-                return RiskDecision(
-                    signal_id=signal.signal_id or "",
-                    approved=False,
-                    reasoning="Quantity < 1 after downsizing for total open risk.",
-                ), None
+                return _refused(signal, "Quantity < 1 after downsizing for total open risk."), None
             planned_risk = quantity * risk_per_share
 
         # Gap and slippage can exceed this planned risk.
@@ -275,6 +209,10 @@ class RiskEngine:
         )
 
         return decision, intent
+
+
+def _refused(signal: StrategySignal, why: str) -> RiskDecision:
+    return RiskDecision(signal_id=signal.signal_id or "", approved=False, reasoning=why)
 
 
 def _entry_price(order: BrokerOrder) -> Decimal:

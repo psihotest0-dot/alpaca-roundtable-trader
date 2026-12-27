@@ -49,6 +49,8 @@ import pandas as pd
 
 from trading_system.backtest.analysis import welch_t
 from trading_system.backtest.shadow import SignalToPlay, play_out
+from trading_system.common.text import percent
+from trading_system.data.bars import utc_stamp
 from trading_system.research.signals import CONTROL_SEED
 from trading_system.storage.models import StrategySignalModel
 from trading_system.storage.repositories import (
@@ -175,18 +177,13 @@ def collect(
     return {k: v for k, v in sample.items() if "symbol" in v and not _asked_late(v)}
 
 
-def _utc_stamp(moment: Any) -> pd.Timestamp:
-    stamp = pd.Timestamp(moment)
-    return stamp.tz_localize("UTC") if stamp.tzinfo is None else stamp.tz_convert("UTC")
-
-
 def _asked_late(entry: dict[str, Any]) -> bool:
     """True if the signal was last put to the model after it had expired. The live loop's risk refuses
     such a signal before the Oracle (risk/engine.py); the observer had no such look until 2026-11-19
     and its first pass of a session asked about the cross on the last bar of the day before, 18 to 66
     hours late (docs/oracle-provider-task.md, section 5.3). Those answers say nothing about a signal
     that could have been traded, so they are not in the sample, whatever the model answered."""
-    return bool(_utc_stamp(entry["decided_at"]) > entry["closed_bar"] + SIGNAL_VALID_FOR)
+    return bool(utc_stamp(entry["decided_at"]) > entry["closed_bar"] + SIGNAL_VALID_FOR)
 
 
 def is_answered(entry: dict[str, Any]) -> bool:
@@ -253,7 +250,7 @@ def _shadow_pnl(
                 entry["symbol"],
                 entry["closed_bar"],
                 entry["verdict"],
-                answered_at=_utc_stamp(entry["decided_at"]),
+                answered_at=utc_stamp(entry["decided_at"]),
             )
             for signal_id, entry in answered.items()
         ],
@@ -292,6 +289,51 @@ def _looks_taken(audit: AuditRepository, key: str, question: str, now: datetime)
     )
 
 
+def _control_t(trades: list[tuple[str, float, pd.Timestamp]], negative: str) -> float:
+    """The same t with the labels dealt out at random (a fixed seed): far from 0, the instrument
+    itself is suspect."""
+    shuffled = np.random.default_rng(CONTROL_SEED).permutation(np.array([v for v, _, _ in trades]))
+    pnl = np.array([p for _, p, _ in trades])
+    return welch_t(list(pnl[shuffled == "APPROVE"]), list(pnl[shuffled == negative]))
+
+
+@dataclass(frozen=True)
+class _CurrentPeriod:
+    """What both questions start from."""
+
+    sample: dict[str, dict[str, Any]]
+    counts: Counts
+    others: tuple[Counts, ...]  # the earlier periods, counted only
+    key: str
+    looks: int  # already taken in this period for this question
+    periods: int
+
+
+def _current_period(
+    session_factory: Any,
+    oracle_repo: OracleDecisionRepository,
+    audit: AuditRepository,
+    question: str,
+    now: datetime,
+) -> _CurrentPeriod:
+    everything = collect(session_factory, oracle_repo)
+    mapping, current, ordered = assign_periods(everything)
+
+    def of(period: Optional[Period]) -> dict[str, dict[str, Any]]:
+        return {k: v for k, v in everything.items() if mapping[k] == period}
+
+    sample = everything if current is None else of(current)
+    key = period_key(current)
+    return _CurrentPeriod(
+        sample=sample,
+        counts=count(sample, current),
+        others=tuple(count(of(p), p) for p in ordered if p != current),
+        key=key,
+        looks=_looks_taken(audit, key, question, now),
+        periods=len(ordered),
+    )
+
+
 def judge(
     session_factory: Any,
     oracle_repo: OracleDecisionRepository,
@@ -302,23 +344,11 @@ def judge(
 ) -> Judgement:
     """The judgement of the current period, or only the counts when it is not time. A look is
     journalled (with its period) when taken."""
-    everything = collect(session_factory, oracle_repo)
-    mapping, current, ordered = assign_periods(everything)
-    if current is None:
-        sample = everything
-    else:
-        sample = {k: v for k, v in everything.items() if mapping[k] == current}
-    counts = count(sample, current)
-    others = tuple(
-        count({k: v for k, v in everything.items() if mapping[k] == p}, p)
-        for p in ordered
-        if p != current
-    )
-    key = period_key(current)
-    looks = _looks_taken(audit, key, QUESTION_A, now)
+    now_judged = _current_period(session_factory, oracle_repo, audit, QUESTION_A, now)
+    sample, counts, looks = now_judged.sample, now_judged.counts, now_judged.looks
 
     def said(verdict: str, reason: str, detail: Optional[Detail] = None) -> Judgement:
-        return Judgement(counts, looks, verdict, reason, detail, others)
+        return Judgement(counts, looks, verdict, reason, detail, now_judged.others)
 
     if looks >= MAX_LOOKS:
         return said(
@@ -355,11 +385,7 @@ def judge(
     middle = len(ordered_trades) // 2
     first_edge, second_edge = _edge(ordered_trades[:middle]), _edge(ordered_trades[middle:])
     t = welch_t(approved, vetoed)
-    rng = np.random.default_rng(CONTROL_SEED)
-    labels = np.array([v for v, _, _ in trades])
-    shuffled = rng.permutation(labels)
-    pnl = np.array([p for _, p, _ in trades])
-    control_t = welch_t(list(pnl[shuffled == "APPROVE"]), list(pnl[shuffled == "VETO"]))
+    control_t = _control_t(trades, "VETO")
     approved_mean, vetoed_mean = float(np.mean(approved)), float(np.mean(vetoed))
     edge = approved_mean - vetoed_mean
     same_sign = np.sign(first_edge) == np.sign(second_edge) == np.sign(edge) and edge != 0
@@ -400,8 +426,8 @@ def judge(
         {
             "question": QUESTION_A,
             "look": looks + 1,
-            "period": key,
-            "periods_so_far": len(ordered),
+            "period": now_judged.key,
+            "periods_so_far": now_judged.periods,
             "verdict": verdict,
             "approve": counts.approve,
             "veto": counts.veto,
@@ -418,7 +444,7 @@ def judge(
 
 
 def _new_york_day(moment: Any) -> date:
-    return cast(date, _utc_stamp(moment).tz_convert("America/New_York").date())
+    return cast(date, utc_stamp(moment).tz_convert("America/New_York").date())
 
 
 def _not_approved_trades(
@@ -485,23 +511,11 @@ def judge_not_approved(
     (a VETO, or a HOLD it never lifted) have been better? Counts only until the minimum of signals
     AND of trading days is there; one look, a second at double the minimum with a higher bar; a look
     is journalled with its period and `question: B`."""
-    everything = collect(session_factory, oracle_repo)
-    mapping, current, ordered = assign_periods(everything)
-    if current is None:
-        sample = everything
-    else:
-        sample = {k: v for k, v in everything.items() if mapping[k] == current}
-    counts = count(sample, current)
-    others = tuple(
-        count({k: v for k, v in everything.items() if mapping[k] == p}, p)
-        for p in ordered
-        if p != current
-    )
-    key = period_key(current)
-    looks = _looks_taken(audit, key, QUESTION_B, now)
+    now_judged = _current_period(session_factory, oracle_repo, audit, QUESTION_B, now)
+    sample, counts, looks = now_judged.sample, now_judged.counts, now_judged.looks
 
     def said(verdict: str, reason: str, detail: Optional[Detail] = None) -> Judgement:
-        return Judgement(counts, looks, verdict, reason, detail, others, QUESTION_B)
+        return Judgement(counts, looks, verdict, reason, detail, now_judged.others, QUESTION_B)
 
     if looks >= MAX_LOOKS:
         return said(
@@ -551,11 +565,7 @@ def judge_not_approved(
     first_edge = _edge(ordered_trades[:middle], "APPROVE", NOT_APPROVED)
     second_edge = _edge(ordered_trades[middle:], "APPROVE", NOT_APPROVED)
     t = welch_t(approved, rest)
-    rng = np.random.default_rng(CONTROL_SEED)
-    labels = np.array([label for label, _, _ in trades])
-    shuffled = rng.permutation(labels)
-    pnl = np.array([p for _, p, _ in trades])
-    control_t = welch_t(list(pnl[shuffled == "APPROVE"]), list(pnl[shuffled == NOT_APPROVED]))
+    control_t = _control_t(trades, NOT_APPROVED)
     approved_mean, rest_mean = float(np.mean(approved)), float(np.mean(rest))
     edge = approved_mean - rest_mean
     day_t, paired_days = _daily_t(trades)
@@ -610,8 +620,8 @@ def judge_not_approved(
         {
             "question": QUESTION_B,
             "look": looks + 1,
-            "period": key,
-            "periods_so_far": len(ordered),
+            "period": now_judged.key,
+            "periods_so_far": now_judged.periods,
             "verdict": verdict,
             "approved": len(approved),
             "not_approved": len(rest),
@@ -640,19 +650,15 @@ def format_not_approved(j: Judgement) -> str:
         lines += [
             f"  shadow trades: {d.approved} approved, {d.vetoed} not approved, on {d.days} trading "
             f"days ({d.unresolved} still open, {d.no_bars} without a bar)",
-            f"  approved {_pct(d.approved_mean)} per trade, not approved {_pct(d.vetoed_mean)}; "
-            f"difference {_pct(d.edge)}, Welch t {d.t:.1f}",
-            f"  first half {_pct(d.first_half_edge)}, second half {_pct(d.second_half_edge)}; "
+            f"  approved {percent(d.approved_mean)} per trade, not approved {percent(d.vetoed_mean)}; "
+            f"difference {percent(d.edge)}, Welch t {d.t:.1f}",
+            f"  first half {percent(d.first_half_edge)}, second half {percent(d.second_half_edge)}; "
             f"per-day t {d.day_t:.1f} on {d.paired_days} days; random-relabelling control t "
             f"{d.control_t:.1f}",
             "  This was a LOOK: it is written to the journal and cannot be repeated for the same "
             "sample.",
         ]
     return "\n".join(lines)
-
-
-def _pct(value: float) -> str:
-    return "n/a" if not np.isfinite(value) else f"{value * 100:+.2f}%"
 
 
 def format_judgement(j: Judgement) -> str:
@@ -680,9 +686,9 @@ def format_judgement(j: Judgement) -> str:
             f"costs of the backtest): "
             f"{d.approved} approved, {d.vetoed} vetoed ({d.unresolved} still open, {d.no_bars} "
             "without a bar)",
-            f"  approved {_pct(d.approved_mean)} per trade, vetoed {_pct(d.vetoed_mean)}; "
-            f"difference {_pct(d.edge)}, Welch t {d.t:.1f}",
-            f"  first half {_pct(d.first_half_edge)}, second half {_pct(d.second_half_edge)}; "
+            f"  approved {percent(d.approved_mean)} per trade, vetoed {percent(d.vetoed_mean)}; "
+            f"difference {percent(d.edge)}, Welch t {d.t:.1f}",
+            f"  first half {percent(d.first_half_edge)}, second half {percent(d.second_half_edge)}; "
             f"random-relabelling control t {d.control_t:.1f}",
             "  This was a LOOK: it is written to the journal and cannot be repeated for the same "
             "sample.",

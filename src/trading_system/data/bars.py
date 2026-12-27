@@ -6,6 +6,8 @@ column. The unit tests only ever used the column, so the live path crashed with
 KeyError('timestamp'). normalize_bars() is the single place that converts.
 """
 
+from typing import Any
+
 import pandas as pd
 
 
@@ -51,3 +53,9 @@ def normalize_bars(df: pd.DataFrame) -> pd.DataFrame:
     out["timestamp"] = out.index
     out.index.name = None
     return out
+
+
+def utc_stamp(instant: Any) -> pd.Timestamp:
+    """The instant as a pandas Timestamp in UTC; a naive one is taken as UTC."""
+    stamp = pd.Timestamp(instant)
+    return stamp.tz_localize("UTC") if stamp.tzinfo is None else stamp.tz_convert("UTC")

@@ -18,6 +18,7 @@ from sqlalchemy import cast as sql_cast
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, sessionmaker
 
+from trading_system.common.times import aware, to_utc
 from ..data.bars import normalize_bars
 from ..domain.enums import OracleVerdict, OrderSide, OrderStatus, OrderType
 from ..domain.models import (
@@ -133,7 +134,7 @@ class AuditRepository:
                 )
                 .order_by(AuditEventModel.id)
             ).all()
-            return [(_utc(cast(datetime, r.timestamp)), json.loads(str(r.details))) for r in rows]
+            return [(to_utc(cast(datetime, r.timestamp)), json.loads(str(r.details))) for r in rows]
 
     def highest(self, event_type: str, field: str) -> Optional[float]:
         """The largest number `field` has had in the details of the events of a type (it may be kept
@@ -253,7 +254,7 @@ class OrderRepository:
                         BrokerOrderModel.broker_id.not_like("dry_run_%"),
                     )
                 )
-        return None if newest is None else _as_utc(newest)
+        return None if newest is None else aware(newest)
 
 
 class OracleDecisionRepository:
@@ -390,7 +391,7 @@ class MarketBarRepository:
                 "vwap": _optional(vwap),
                 "trade_count": _optional_int(tc),
                 "adjustment": adjustment,
-                "fetched_at": _utc(fetched_at),
+                "fetched_at": to_utc(fetched_at),
             }
             for moment, o, h, low, c, v, vwap, tc in zip(
                 frame.index,
@@ -439,9 +440,9 @@ class MarketBarRepository:
             MarketBarModel.trade_count,
         ).where(MarketBarModel.symbol.in_(list(symbols)), MarketBarModel.timeframe == timeframe)
         if start is not None:
-            query = query.where(MarketBarModel.bar_start >= _utc(start))
+            query = query.where(MarketBarModel.bar_start >= to_utc(start))
         if end is not None:
-            query = query.where(MarketBarModel.bar_start < _utc(end))
+            query = query.where(MarketBarModel.bar_start < to_utc(end))
         with self._session_factory() as session:
             rows = session.execute(query.order_by(MarketBarModel.bar_start)).all()
         if not rows:
@@ -461,7 +462,7 @@ class MarketBarRepository:
         with self._session_factory.begin() as session:
             done = session.execute(
                 delete(MarketBarModel).where(
-                    MarketBarModel.bar_start < _utc(moment)  # type: ignore[arg-type]
+                    MarketBarModel.bar_start < to_utc(moment)  # type: ignore[arg-type]
                 )
             )
             return int(cast(Any, done).rowcount)
@@ -478,7 +479,7 @@ class MarketBarRepository:
             ).one()
         if first is None or last is None:
             return None
-        return _as_utc(first), _as_utc(last)
+        return aware(first), aware(last)
 
     def has_other_adjustment(self, symbol: str, timeframe: str, adjustment: str) -> bool:
         """True if any stored bar of the series was downloaded on another price basis."""
@@ -495,16 +496,6 @@ class MarketBarRepository:
                 ).first()
                 is not None
             )
-
-
-def _utc(moment: datetime) -> datetime:
-    """Times go into SQLite as the fields they have, so they must be UTC first."""
-    return _as_utc(moment).astimezone(timezone.utc)
-
-
-def _as_utc(moment: datetime) -> datetime:
-    """SQLite hands back naive datetimes; they were stored as UTC."""
-    return moment.replace(tzinfo=timezone.utc) if moment.tzinfo is None else moment
 
 
 def _optional(value: Any) -> Optional[float]:

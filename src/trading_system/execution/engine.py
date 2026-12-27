@@ -13,6 +13,7 @@ from alpaca.trading.enums import OrderClass, OrderSide as AlpacaOrderSide, TimeI
 
 from trading_system.broker.alpaca_broker import AlpacaBroker
 from trading_system.broker.order_mapping import legs_of, to_broker_order
+from trading_system.common.text import enum_text
 from trading_system.storage.repositories import OrderRepository, StateRepository
 from trading_system.domain.models import OrderIntent, BrokerOrder
 from trading_system.domain.enums import OrderSide, OrderType, OrderStatus
@@ -338,7 +339,7 @@ class ExecutionEngine:
             for order in open_orders:
                 if order.side == "buy" and order.status in ["new", "accepted", "partially_filled"]:
                     age = (now - order.created_at).total_seconds() / 60
-                    if _text(order.status) == "partially_filled":
+                    if enum_text(order.status) == "partially_filled":
                         logger.warning(
                             f"Entry {order.id} for {order.symbol} is partially filled "
                             f"({getattr(order, 'filled_qty', '?')} of {order.qty}); cancelling the "
@@ -455,7 +456,9 @@ class ExecutionEngine:
         """The latest buy bracket of `symbol` that bought shares: if it is cancelled with every
         leg ended, it and the stop and target prices of its legs; otherwise None."""
         bought = [
-            o for o in self._recent_orders_of(symbol) if _text(o.side) == "buy" and _filled(o) > 0
+            o
+            for o in self._recent_orders_of(symbol)
+            if enum_text(o.side) == "buy" and _filled(o) > 0
         ]
         if not bought:
             return None
@@ -466,17 +469,19 @@ class ExecutionEngine:
                 or datetime.datetime.min.replace(tzinfo=datetime.timezone.utc)
             ),
         )
-        if _text(parent.status) not in ("canceled", "expired"):
+        if enum_text(parent.status) not in ("canceled", "expired"):
             return None
         legs = list(_with_legs(getattr(parent, "legs", None) or []))
-        if len(legs) < 2 or any(_text(leg.status) in _LIVE_BRACKET_STOP_STATUSES for leg in legs):
+        if len(legs) < 2 or any(
+            enum_text(leg.status) in _LIVE_BRACKET_STOP_STATUSES for leg in legs
+        ):
             return None  # no bracket, or a leg still has a chance to work
         stop = next((leg.stop_price for leg in legs if _is_stop(leg, "sell")), None)
         target = next(
             (
                 leg.limit_price
                 for leg in legs
-                if _text(leg.type) == "limit" and _text(leg.side) == "sell"
+                if enum_text(leg.type) == "limit" and enum_text(leg.side) == "sell"
             ),
             None,
         )
@@ -494,7 +499,7 @@ class ExecutionEngine:
         partial = {
             str(o.symbol)
             for o in open_orders
-            if _text(o.side) == "buy" and _text(o.status) == "partially_filled"
+            if enum_text(o.side) == "buy" and enum_text(o.status) == "partially_filled"
         }
         gapped = {gap.symbol for gap in gaps}
         for symbol in list(self._waiting_since):
@@ -615,11 +620,6 @@ class UnprotectedPosition:
     covered: Decimal  # shares an active stop order protects
 
 
-def _text(value: Any) -> str:
-    """ "sell" for OrderSide.SELL as well as for "sell"."""
-    return str(getattr(value, "value", value)).lower()
-
-
 def _with_legs(orders: Iterable[Any]) -> Iterator[Any]:
     """The orders and, below them, their child legs. Alpaca returns legs nested under the
     parent when asked with nested=True, and as separate orders otherwise."""
@@ -629,7 +629,7 @@ def _with_legs(orders: Iterable[Any]) -> Iterator[Any]:
 
 
 def _is_stop(order: Any, closing_side: str) -> bool:
-    return _text(order.type) == "stop" and _text(order.side) == closing_side
+    return enum_text(order.type) == "stop" and enum_text(order.side) == closing_side
 
 
 def _bracket_stop_quantity(orders: Iterable[Any], symbol: str, closing_side: str) -> Decimal:
@@ -645,22 +645,24 @@ def _bracket_stop_quantity(orders: Iterable[Any], symbol: str, closing_side: str
     for parent in orders:
         if parent.symbol != symbol:
             continue
-        status = _text(parent.status)
+        status = enum_text(parent.status)
         legs = list(_with_legs(getattr(parent, "legs", None) or []))
         if status == "filled":
             live = _LIVE_BRACKET_STOP_STATUSES
-        elif _text(getattr(parent, "order_class", None)) == "oco" and status in _ACTIVE_STATUSES:
+        elif (
+            enum_text(getattr(parent, "order_class", None)) == "oco" and status in _ACTIVE_STATUSES
+        ):
             live = _LIVE_BRACKET_STOP_STATUSES
         elif status in ("canceled", "expired") and _filled(parent) > 0:
             pair_works = any(
-                not _is_stop(leg, closing_side) and _text(leg.status) in _ACTIVE_STATUSES
+                not _is_stop(leg, closing_side) and enum_text(leg.status) in _ACTIVE_STATUSES
                 for leg in legs
             )
             live = _LIVE_BRACKET_STOP_STATUSES if pair_works else _ACTIVE_STATUSES
         else:
             continue
         for leg in legs:
-            if _is_stop(leg, closing_side) and _text(leg.status) in live:
+            if _is_stop(leg, closing_side) and enum_text(leg.status) in live:
                 total += Decimal(str(leg.qty))
     return total
 
@@ -693,7 +695,7 @@ def find_unprotected_positions(
         if key in seen:
             continue
         seen.add(key)
-        if _text(order.type) == "stop" and _text(order.status) in _ACTIVE_STATUSES:
+        if enum_text(order.type) == "stop" and enum_text(order.status) in _ACTIVE_STATUSES:
             active_stops.append(order)
 
     gaps = []
@@ -706,7 +708,7 @@ def find_unprotected_positions(
             (
                 Decimal(str(o.qty))
                 for o in active_stops
-                if o.symbol == pos.symbol and _text(o.side) == closing_side
+                if o.symbol == pos.symbol and enum_text(o.side) == closing_side
             ),
             Decimal(0),
         )

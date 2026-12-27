@@ -19,7 +19,7 @@ from zoneinfo import ZoneInfo
 import numpy as np
 import pandas as pd
 
-from trading_system.data.bars import normalize_bars
+from trading_system.data.bars import normalize_bars, utc_stamp
 from trading_system.data.earnings_calendar import EarningsCalendar
 from trading_system.observability import metrics
 from trading_system.domain.models import StrategySignal
@@ -87,11 +87,6 @@ def minutes_since_open(closed_bar: pd.Timestamp) -> int:
     return int((local.hour * 60 + local.minute) - (9 * 60 + 30))
 
 
-def _utc(instant: Any) -> pd.Timestamp:
-    stamp = pd.Timestamp(instant)
-    return stamp.tz_localize("UTC") if stamp.tzinfo is None else stamp.tz_convert("UTC")
-
-
 def contexts_by_bar(audit_repo: Any, now: datetime) -> dict[tuple[str, str], dict[str, Any]]:
     """Every `signal_context` journalled up to `now`, by (symbol, signal bar as UTC ISO text). Of the
     duplicates (one bar from several sources, or after a restart) the first is kept (section 16.1)."""
@@ -154,7 +149,7 @@ class ContextRecorder:
         today = when.astimezone(MARKET_TZ).date()
         for signal in signals:
             try:
-                closed_bar = _utc(signal.closed_bar_timestamp)
+                closed_bar = utc_stamp(signal.closed_bar_timestamp)
                 key = (signal.symbol, closed_bar.isoformat(), label)
                 if key in self._seen:
                     continue

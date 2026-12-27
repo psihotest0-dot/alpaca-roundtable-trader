@@ -8,6 +8,7 @@ orders) and the copies disagreed: the open-orders copy turned every stop order i
 from decimal import Decimal
 from typing import Any, Optional
 
+from trading_system.common.text import enum_text
 from trading_system.domain.enums import OrderSide, OrderStatus, OrderType
 from trading_system.domain.models import BrokerOrder
 
@@ -40,22 +41,17 @@ _TYPE = {
 }
 
 
-def _text(value: Any) -> str:
-    """ "filled" for OrderStatus.FILLED as well as for "filled" or "FILLED"."""
-    return str(getattr(value, "value", value)).lower()
-
-
 def map_status(value: Any) -> OrderStatus:
-    return _STATUS.get(_text(value), OrderStatus.UNKNOWN_REQUIRES_RECONCILIATION)
+    return _STATUS.get(enum_text(value), OrderStatus.UNKNOWN_REQUIRES_RECONCILIATION)
 
 
 def map_side(value: Any) -> OrderSide:
-    return OrderSide.BUY if _text(value) == "buy" else OrderSide.SELL
+    return OrderSide.BUY if enum_text(value) == "buy" else OrderSide.SELL
 
 
 def map_type(value: Any) -> OrderType:
     try:
-        return _TYPE[_text(value)]
+        return _TYPE[enum_text(value)]
     except KeyError:
         raise ValueError(f"Unknown order type {value!r}") from None
 
