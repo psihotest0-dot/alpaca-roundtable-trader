@@ -70,6 +70,16 @@ class _Broker:
         self.errors: dict[str, Exception] = {}
         self.fills: list[dict[str, Any]] = []
         self.lookups: list[str] = []
+        self.listed: (
+            list[Order] | None
+        ) = []  # what the list of orders answers; None: it cannot be read
+        self.lists_asked_from: list[dt.datetime] = []
+
+    def get_orders_since(self, after: dt.datetime) -> list[Order]:
+        self.lists_asked_from.append(after)
+        if self.listed is None:
+            raise ConnectionError("down")
+        return self.listed
 
     def get_order_by_client_id(self, client_order_id: str) -> Order:
         self.lookups.append(client_order_id)
@@ -209,6 +219,67 @@ def test_dry_run_orders_are_left_alone(
 
     assert broker.lookups == []
     assert _status_of(session_factory, "exec_sim") is OrderStatus.SUBMITTED
+
+
+def _bracket_of(number: int, stop_status: str = "held") -> Order:
+    return _alpaca_order(
+        f"exec_{number}",
+        "filled",
+        filled="10",
+        legs=[
+            _alpaca_order(f"tp_{number}", "new", side="sell"),
+            _alpaca_order(f"stop_{number}", stop_status, order_type="stop", side="sell"),
+        ],
+    )
+
+
+def test_the_waiting_stops_and_targets_are_read_with_one_request(
+    repo: OrderRepository, execution: ExecutionEngine, session_factory: Any
+) -> None:
+    for n in range(3):
+        repo.save_broker_order(_db_order(f"exec_{n}", OrderStatus.FILLED, broker_id=f"b-{n}"))
+        repo.save_broker_order(_db_order(f"tp_{n}", OrderStatus.SUBMITTED, broker_id=f"t-{n}"))
+        repo.save_broker_order(_db_order(f"stop_{n}", OrderStatus.CREATED, broker_id=f"s-{n}"))
+    broker = _Broker()
+    broker.listed = [_bracket_of(0), _bracket_of(1, "filled"), _bracket_of(2)]
+
+    report = reconcile_orders(broker, execution, repo, NOW)
+
+    assert (report.checked, report.changed, report.failed) == (6, 1, [])
+    assert broker.lookups == [] and len(broker.lists_asked_from) == 1
+    assert broker.lists_asked_from[0] < OLD  # from before the oldest of them
+    assert _status_of(session_factory, "stop_1") is OrderStatus.FILLED
+    assert _status_of(session_factory, "stop_0") is OrderStatus.CREATED  # `held`, as before
+
+
+def test_an_order_that_is_not_in_the_list_is_asked_about_alone(
+    repo: OrderRepository, execution: ExecutionEngine, session_factory: Any
+) -> None:
+    """A list has an end: an order that is missing from it is not an order the broker does not know."""
+    for n in range(3):
+        repo.save_broker_order(_db_order(f"tp_{n}", OrderStatus.SUBMITTED, broker_id=f"t-{n}"))
+    broker = _Broker()
+    broker.listed = [_bracket_of(0), _bracket_of(1)]
+    broker.orders["tp_2"] = _alpaca_order("tp_2", "filled", side="sell", filled="10")
+
+    report = reconcile_orders(broker, execution, repo, NOW)
+
+    assert broker.lookups == ["tp_2"] and report.failed == []
+    assert _status_of(session_factory, "tp_2") is OrderStatus.FILLED
+
+
+def test_a_list_that_cannot_be_read_leaves_the_single_questions(
+    repo: OrderRepository, execution: ExecutionEngine
+) -> None:
+    broker = _Broker()
+    broker.listed = None
+    for n in range(3):
+        repo.save_broker_order(_db_order(f"tp_{n}", OrderStatus.SUBMITTED, broker_id=f"t-{n}"))
+        broker.orders[f"tp_{n}"] = _alpaca_order(f"tp_{n}", "new", side="sell")
+
+    report = reconcile_orders(broker, execution, repo, NOW)
+
+    assert sorted(broker.lookups) == ["tp_0", "tp_1", "tp_2"] and report.failed == []
 
 
 def test_a_failed_lookup_changes_nothing_and_is_reported(

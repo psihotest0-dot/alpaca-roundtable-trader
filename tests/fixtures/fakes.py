@@ -134,6 +134,12 @@ class FakeBroker:
     def get_recent_orders_for_symbol(self, symbol: str, limit: int = 50) -> list[Any]:
         return []
 
+    def get_recent_orders_for_symbols(self, symbols: Any) -> list[Any]:
+        return []
+
+    def get_orders_since(self, after: datetime) -> list[Any]:
+        return []
+
     def get_asset(self, symbol: str) -> SimpleNamespace:
         return SimpleNamespace(symbol=symbol, tradable=True, price_increment=0.01)
 

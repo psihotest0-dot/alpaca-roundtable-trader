@@ -1,3 +1,4 @@
+from datetime import datetime, timezone
 from unittest.mock import patch
 
 import pytest
@@ -75,6 +76,23 @@ def test_get_open_orders_is_quiet_below_the_limit(mock_client, settings, caplog)
         broker.get_open_orders()
 
     assert "request limit" not in caplog.text
+
+
+@patch("trading_system.broker.alpaca_broker.TradingClient")
+def test_the_lists_of_orders_ask_for_every_status_nested_and_for_the_most_alpaca_gives(
+    mock_client, settings
+):
+    get_orders = mock_client.return_value.get_orders
+    broker = AlpacaBroker(settings)
+    after = datetime(2026, 12, 1, tzinfo=timezone.utc)
+
+    broker.get_orders_since(after)
+    broker.get_recent_orders_for_symbols(["KO", "PG"])
+
+    since, of_symbols = (call.kwargs["filter"] for call in get_orders.call_args_list)
+    assert since.after == after and of_symbols.symbols == ["KO", "PG"]
+    for request in (since, of_symbols):
+        assert (request.status, request.nested, request.limit) == (QueryOrderStatus.ALL, True, 500)
 
 
 @patch("trading_system.broker.alpaca_broker.TradingClient")

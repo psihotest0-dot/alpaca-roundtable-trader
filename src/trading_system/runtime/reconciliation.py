@@ -12,6 +12,7 @@ import logging
 from dataclasses import dataclass, field
 from typing import Any, Optional
 
+from trading_system.broker.order_mapping import legs_of
 from trading_system.domain.enums import OrderStatus
 from trading_system.domain.models import BrokerOrder
 from trading_system.execution.engine import is_not_found
@@ -24,6 +25,11 @@ NEVER_SENT_AFTER = dt.timedelta(seconds=60)
 
 # Orders that exist only here: the broker id of a dry-run order starts with this.
 _DRY_RUN_PREFIX = "dry_run_"
+
+# One list of orders is asked for instead of so many single ones; it begins this much before the oldest
+# order in question (our clock and Alpaca's are not the same).
+_LIST_FROM = 3
+_LIST_MARGIN = dt.timedelta(minutes=5)
 
 _NOT_YET_SENT = (OrderStatus.CREATED, OrderStatus.RISK_APPROVED, OrderStatus.SUBMITTING)
 
@@ -46,15 +52,25 @@ def reconcile_orders(
 
     An order the broker does not know is marked CANCELED if we had not sent it yet (the
     process died before the request went out), and UNKNOWN_REQUIRES_RECONCILIATION if we had.
-    Dry-run orders are skipped: they never existed at the broker."""
+    Dry-run orders are skipped: they never existed at the broker.
+
+    Each open position keeps two orders waiting (its stop and its target), and each was asked about
+    alone, every minute. Now one list answers for all of them, and only an order that is not in it is
+    asked about by itself: the list has an end, so an absence from it means nothing."""
     now = now or dt.datetime.now(dt.timezone.utc)
     report = OrderReconciliation()
-    for order in order_repo.list_unsettled_orders():
-        if (order.broker_id or "").startswith(_DRY_RUN_PREFIX):
-            continue
+    unsettled = [
+        order
+        for order in order_repo.list_unsettled_orders()
+        if not (order.broker_id or "").startswith(_DRY_RUN_PREFIX)
+    ]
+    listed = _listed_orders(broker, unsettled)
+    for order in unsettled:
         report.checked += 1
         try:
-            alpaca_order = broker.get_order_by_client_id(order.client_order_id)
+            alpaca_order = listed.get(order.client_order_id)
+            if alpaca_order is None:
+                alpaca_order = broker.get_order_by_client_id(order.client_order_id)
         except Exception as e:
             if is_not_found(e):
                 _handle_unknown_order(order, order_repo, report, now)
@@ -75,6 +91,23 @@ def reconcile_orders(
                 f"-> {fresh.status.value}, filled {fresh.filled_quantity}/{fresh.quantity}"
             )
     return report
+
+
+def _listed_orders(broker: Any, orders: list[BrokerOrder]) -> dict[str, Any]:
+    """The broker's word on the orders, by our id, from one request; legs count as orders. Empty when
+    there are too few to be worth a list, or it could not be read (then each is asked about)."""
+    if len(orders) < _LIST_FROM:
+        return {}
+    oldest = min(
+        o.created_at if o.created_at.tzinfo else o.created_at.replace(tzinfo=dt.timezone.utc)
+        for o in orders
+    )
+    try:
+        found = list(broker.get_orders_since(oldest - _LIST_MARGIN))
+    except Exception as e:
+        logger.warning(f"Could not read the orders in one list; asking one by one: {e}")
+        return {}
+    return {str(o.client_order_id): o for parent in found for o in (parent, *legs_of(parent))}
 
 
 def _handle_unknown_order(

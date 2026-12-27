@@ -523,12 +523,31 @@ class ExecutionEngine:
     ) -> list["UnprotectedPosition"]:
         """Positions without an active stop, as of now. Read-only: it halts nothing and closes
         nothing (that is `emergency_check_unprotected_positions`). Raises if the broker cannot
-        be read. The lists can be passed in when the caller has them already."""
+        be read. The lists can be passed in when the caller has them already.
+
+        The stop of a filled bracket is in no list of open orders, so most positions need a second
+        look. One request looks for all of them; a position it leaves open is asked about alone, so
+        that a list that was cut off or could not be read never raises an alarm by itself."""
         if positions is None:
             positions = self.broker.get_positions()
         if open_orders is None:
             open_orders = self.broker.get_open_orders()
-        return find_unprotected_positions(positions, open_orders, self._recent_orders_of)
+        gaps = find_unprotected_positions(positions, open_orders)
+        if len(gaps) > 1:
+            recent = self._recent_orders_of_all([gap.symbol for gap in gaps])
+            gaps = find_unprotected_positions(
+                _of_symbols(positions, gaps), open_orders, lambda symbol: recent
+            )
+        return find_unprotected_positions(
+            _of_symbols(positions, gaps), open_orders, self._recent_orders_of
+        )
+
+    def _recent_orders_of_all(self, symbols: list[str]) -> list[Any]:
+        try:
+            return list(self.broker.get_recent_orders_for_symbols(symbols))
+        except Exception as e:
+            logger.warning(f"Could not look up the recent orders in one list: {e}")
+            return []
 
     def _recent_orders_of(self, symbol: str) -> list[Any]:
         """Where the stop of a filled bracket is found. A failed lookup leaves the position
@@ -644,6 +663,11 @@ def _bracket_stop_quantity(orders: Iterable[Any], symbol: str, closing_side: str
             if _is_stop(leg, closing_side) and _text(leg.status) in live:
                 total += Decimal(str(leg.qty))
     return total
+
+
+def _of_symbols(positions: Iterable[Any], gaps: list[UnprotectedPosition]) -> list[Any]:
+    symbols = {gap.symbol for gap in gaps}
+    return [position for position in positions if str(position.symbol) in symbols]
 
 
 def _filled(order: Any) -> Decimal:

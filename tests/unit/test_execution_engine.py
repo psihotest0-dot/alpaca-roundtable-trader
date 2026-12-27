@@ -695,6 +695,58 @@ def test_the_engine_does_not_halt_for_a_filled_bracket(engine, mock_broker, mock
     mock_broker.get_recent_orders_for_symbol.assert_called_once_with("INTC")
 
 
+def _filled_bracket_of(symbol, stop_status="held"):
+    bracket = _bracket("filled", stop_status)
+    legs = [leg.model_copy(update={"symbol": symbol}) for leg in bracket.legs]
+    return bracket.model_copy(update={"symbol": symbol, "legs": legs})
+
+
+def _three_positions(mock_broker):
+    mock_broker.get_positions.return_value = [_position(s, 1) for s in ("INTC", "KO", "PG")]
+    mock_broker.get_open_orders.return_value = []
+
+
+def test_the_held_stops_of_many_positions_are_found_with_one_request(
+    engine, mock_broker, mock_state_repo
+):
+    _three_positions(mock_broker)
+    mock_broker.get_recent_orders_for_symbols.return_value = [
+        _filled_bracket_of(s) for s in ("INTC", "KO", "PG")
+    ]
+
+    engine.emergency_check_unprotected_positions()
+
+    mock_state_repo.save_state.assert_not_called()
+    mock_broker.get_recent_orders_for_symbols.assert_called_once_with(["INTC", "KO", "PG"])
+    mock_broker.get_recent_orders_for_symbol.assert_not_called()
+
+
+def test_a_position_the_one_list_leaves_open_is_asked_about_alone_before_the_alarm(
+    engine, mock_broker, mock_state_repo
+):
+    _three_positions(mock_broker)
+    # The list is cut off before KO, and the stop of PG is really gone
+    mock_broker.get_recent_orders_for_symbols.return_value = [
+        _filled_bracket_of("INTC"),
+        _filled_bracket_of("PG", "canceled"),
+    ]
+    alone = {"KO": [_filled_bracket_of("KO")], "PG": [_filled_bracket_of("PG", "canceled")]}
+    mock_broker.get_recent_orders_for_symbol.side_effect = lambda symbol: alone[symbol]
+
+    assert [gap.symbol for gap in engine.unprotected_positions()] == ["PG"]
+
+
+def test_a_list_that_cannot_be_read_raises_no_alarm_by_itself(engine, mock_broker, mock_state_repo):
+    _three_positions(mock_broker)
+    mock_broker.get_recent_orders_for_symbols.side_effect = ConnectionError("down")
+    mock_broker.get_recent_orders_for_symbol.side_effect = lambda s: [_filled_bracket_of(s)]
+
+    engine.emergency_check_unprotected_positions()
+
+    mock_state_repo.save_state.assert_not_called()
+    assert mock_broker.get_recent_orders_for_symbol.call_count == 3
+
+
 # --- the protection check, for Grafana ----------------------------------------------------
 
 

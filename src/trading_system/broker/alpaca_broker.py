@@ -1,5 +1,6 @@
 import logging
 import datetime
+from collections.abc import Sequence
 from typing import Any
 
 from alpaca.trading.client import TradingClient
@@ -13,6 +14,7 @@ logger = logging.getLogger(__name__)
 _FILLS_PAGE_SIZE = 100
 # Alpaca returns at most 50 orders unless asked for more, and 500 is its maximum
 _OPEN_ORDERS_LIMIT = 500
+_ORDERS_LIMIT = 500
 
 
 class AlpacaBroker:
@@ -69,6 +71,30 @@ class AlpacaBroker:
 
         req = GetOrdersRequest(
             status=QueryOrderStatus.ALL, symbols=[symbol], nested=True, limit=limit
+        )
+        return self.client.get_orders(filter=req)
+
+    @retry_read_request()
+    def get_recent_orders_for_symbols(self, symbols: Sequence[str]) -> Any:
+        """The same for several symbols in ONE request: the newest 500 orders of them all together, so
+        an order that is not among them may still exist (get_recent_orders_for_symbol asks for one)."""
+        from alpaca.trading.requests import GetOrdersRequest
+        from alpaca.trading.enums import QueryOrderStatus
+
+        req = GetOrdersRequest(
+            status=QueryOrderStatus.ALL, symbols=list(symbols), nested=True, limit=_ORDERS_LIMIT
+        )
+        return self.client.get_orders(filter=req)
+
+    @retry_read_request()
+    def get_orders_since(self, after: datetime.datetime) -> Any:
+        """The newest 500 orders of any status submitted after `after`, legs nested under their parent
+        (the `held` stop of a filled bracket is among them, as in no list of open orders)."""
+        from alpaca.trading.requests import GetOrdersRequest
+        from alpaca.trading.enums import QueryOrderStatus
+
+        req = GetOrdersRequest(
+            status=QueryOrderStatus.ALL, after=after, nested=True, limit=_ORDERS_LIMIT
         )
         return self.client.get_orders(filter=req)
 
