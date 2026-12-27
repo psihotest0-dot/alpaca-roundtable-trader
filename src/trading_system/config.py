@@ -39,6 +39,9 @@ class Settings(BaseSettings):
 
     # The level of the log (DEBUG, INFO, WARNING, ERROR, CRITICAL); read by cli.main.
     log_level: str = "INFO"
+    # The rotated log file of the `run` loop (cli.log_file_for). One process per file: two loops in one
+    # file rotate it under each other, which the dry run and paper3 did until 2026-12-27.
+    log_file: str = "var/alpaca_trading.log"
     database_url: str = "sqlite:///./var/trading.db"
     # The strategy research's own candle file (daily bars of the research universe, see
     # data/universe.py). A cache that `fetch-daily` rebuilds, kept out of trading.db so a big

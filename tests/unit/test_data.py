@@ -18,7 +18,7 @@ def settings():
 @patch("trading_system.data.alpaca_data.StockHistoricalDataClient")
 def test_data_init(mock_client, settings):
     data = AlpacaData(settings)
-    mock_client.assert_called_once_with(api_key="test_key", secret_key="test_secret")
+    mock_client.assert_called_once_with("test_key", "test_secret")
     assert data.feed == "iex"
 
 

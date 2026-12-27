@@ -302,6 +302,8 @@ services:
       ALPACA_SECRET_KEY: ${ALPACA_PAPER3_SECRET_KEY:?Put ALPACA_PAPER3_SECRET_KEY in .env}
       IS_PAPER: "true"
       DATABASE_URL: sqlite:///./var/paper3.db
+      # Its own log file: until 2026-12-27 it wrote into the trader's, and the two rotated it under each other.
+      LOG_FILE: var/alpaca_trading_paper3.log
       HEARTBEAT_PATH: ./var/paper3_heartbeat.json
       MAX_OPEN_POSITIONS: "20"
       MAX_GROSS_EXPOSURE_PCT: "0.80"

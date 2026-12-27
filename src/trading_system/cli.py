@@ -423,8 +423,14 @@ LOG_FILE = "var/alpaca_trading.log"
 def log_file_for(command: Optional[str]) -> Optional[str]:
     """Only the long-running loop writes the log file. A short command (a healthcheck every
     minute, `status`, `report`) that also opened it would add a handler for a few seconds to a
-    file that is being rotated under it; its output goes to the console only."""
-    return LOG_FILE if command == "run" else None
+    file that is being rotated under it; its output goes to the console only. A second loop on the
+    same volume needs a LOG_FILE of its own (compose.yaml)."""
+    if command != "run":
+        return None
+    try:
+        return Settings().log_file
+    except Exception:  # what is wrong with the settings is said later, by the command itself
+        return LOG_FILE
 
 
 def log_level() -> int:

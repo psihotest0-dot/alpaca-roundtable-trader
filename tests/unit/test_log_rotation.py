@@ -5,12 +5,15 @@ real log; the real function is taken here, at import, before that happens."""
 
 import logging
 import logging.handlers
+import re
 from pathlib import Path
 from typing import Any
 
 import pytest
+from ruamel.yaml import YAML
 
 from trading_system.cli import LOG_FILE, log_file_for, main
+from trading_system.config import Settings
 from trading_system.observability.logging import (
     LOG_BACKUP_COUNT,
     LOG_MAX_BYTES,
@@ -72,10 +75,31 @@ def test_a_log_without_a_file_has_no_file_handler(logger_name: str) -> None:
     assert not [h for h in logger.handlers if isinstance(h, logging.FileHandler)]
 
 
-def test_only_the_run_command_writes_the_log_file() -> None:
+def test_only_the_run_command_writes_the_log_file(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("LOG_FILE", raising=False)
+    assert log_file_for("run") == LOG_FILE == Settings.model_fields["log_file"].default
+    monkeypatch.setenv("LOG_FILE", "var/another.log")
+    assert log_file_for("run") == "var/another.log"
+    monkeypatch.setenv("LOG_LEVEL", "LOUD")  # settings that cannot be read still leave a log
     assert log_file_for("run") == LOG_FILE
     for command in ("health", "status", "report", "backtest", "fetch-history", "backup-db", None):
         assert log_file_for(command) is None
+
+
+def test_no_two_loops_write_one_log_file() -> None:
+    """The volume is shared, and a file that two processes rotate loses lines: until 2026-12-27 the dry
+    run and paper3 wrote into one."""
+    compose = YAML(typ="safe", pure=True).load(
+        (Path(__file__).resolve().parents[2] / "compose.yaml").read_text(encoding="utf-8")
+    )
+    loops = {
+        name: service
+        for name, service in compose["services"].items()
+        if re.search(r"-m trading_system run\b", str(service.get("command")))
+    }
+    files = [service["environment"].get("LOG_FILE", LOG_FILE) for service in loops.values()]
+
+    assert set(loops) == {"trader", "paper3"} and len(set(files)) == len(files)
 
 
 def test_a_short_command_sets_up_the_logger_without_a_file(
