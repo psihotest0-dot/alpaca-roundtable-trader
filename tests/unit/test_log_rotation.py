@@ -76,6 +76,8 @@ def test_a_log_without_a_file_has_no_file_handler(logger_name: str) -> None:
 
 
 def test_only_the_run_command_writes_the_log_file(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("ALPACA_API_KEY", "k")  # CI has no .env to take them from
+    monkeypatch.setenv("ALPACA_SECRET_KEY", "s")
     monkeypatch.delenv("LOG_FILE", raising=False)
     assert log_file_for("run") == LOG_FILE == Settings.model_fields["log_file"].default
     monkeypatch.setenv("LOG_FILE", "var/another.log")

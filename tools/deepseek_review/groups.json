@@ -27,7 +27,10 @@
     "src/trading_system/runtime/account_check.py",
     "src/trading_system/common/retry.py",
     "src/trading_system/domain/models.py",
-    "src/trading_system/domain/enums.py"
+    "src/trading_system/domain/enums.py",
+    "src/trading_system/common/alpaca_client.py",
+    "src/trading_system/common/text.py",
+    "src/trading_system/common/times.py"
    ],
    "context": [
     "src/trading_system/config.py",
@@ -42,7 +45,10 @@
     "src/trading_system/runtime/schedule.py",
     "src/trading_system/runtime/heartbeat.py",
     "src/trading_system/data/live_price.py",
-    "src/trading_system/data/bars.py"
+    "src/trading_system/data/bars.py",
+    "src/trading_system/runtime/late_bars.py",
+    "src/trading_system/runtime/question.py",
+    "src/trading_system/data/live_bars.py"
    ],
    "context": [
     "src/trading_system/config.py",
@@ -66,7 +72,10 @@
     "src/trading_system/oracle/recording.py",
     "src/trading_system/oracle/shadow.py",
     "src/trading_system/data/news.py",
-    "src/trading_system/storage/news.py"
+    "src/trading_system/storage/news.py",
+    "src/trading_system/oracle/events.py",
+    "src/trading_system/oracle/events_report.py",
+    "src/trading_system/oracle/facts.py"
    ],
    "context": [
     "src/trading_system/config.py",
@@ -81,7 +90,8 @@
     "src/trading_system/backtest/shadow.py",
     "src/trading_system/research/stats.py",
     "src/trading_system/research/trials.py",
-    "src/trading_system/research/paper_report.py"
+    "src/trading_system/research/paper_report.py",
+    "src/trading_system/oracle/yardstick.py"
    ],
    "context": [
     "src/trading_system/domain/enums.py",
@@ -133,7 +143,9 @@
     "src/trading_system/research/candidates.py",
     "src/trading_system/research/context.py",
     "scripts/atr_measurement/atr_observed.py",
-    "scripts/atr_measurement/atr_profile.py"
+    "scripts/atr_measurement/atr_profile.py",
+    "src/trading_system/research/overlays.py",
+    "src/trading_system/research/trailing_candidate.py"
    ],
    "context": [
     "src/trading_system/research/stats.py",
@@ -172,7 +184,8 @@
     "src/trading_system/alembic/versions/c9d4e2a7f815_oracle_decisions_prompt_version.py",
     "src/trading_system/alembic/versions/e8b2d5a61f07_take_profit_price_on_order_intents.py",
     "src/trading_system/alembic/versions/f1a7c3d95b20_oracle_decisions_verdict.py",
-    "alembic.ini"
+    "alembic.ini",
+    "src/trading_system/alembic/versions/d2b8f6c1a934_audit_events_type_time_index.py"
    ],
    "context": [
     "src/trading_system/domain/models.py",
@@ -191,7 +204,9 @@
     "src/trading_system/data/universe.py",
     "scripts/freeze_paper3_portfolio.py",
     "scripts/select_oracle_extra.py",
-    "scripts/select_paper3_portfolio.py"
+    "scripts/select_paper3_portfolio.py",
+    "src/trading_system/data/company_names.py",
+    "scripts/freeze_company_names.py"
    ],
    "context": [
     "src/trading_system/data/bars.py",
@@ -221,7 +236,14 @@
     "src/trading_system/__main__.py",
     "src/trading_system/cli.py",
     "src/trading_system/config.py",
-    "src/trading_system/config_check.py"
+    "src/trading_system/config_check.py",
+    "src/trading_system/commands/__init__.py",
+    "src/trading_system/commands/backtests.py",
+    "src/trading_system/commands/checks.py",
+    "src/trading_system/commands/downloads.py",
+    "src/trading_system/commands/loops.py",
+    "src/trading_system/commands/parser.py",
+    "src/trading_system/commands/research.py"
    ],
    "context": []
   },
