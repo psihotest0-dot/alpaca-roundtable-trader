@@ -474,7 +474,8 @@ The only part of the live loop that sends orders.
   - `_restore_protection(gaps)`: Puts an OCO exit on the shares of a long position that a cancelled, partially filled bracket of ours left without a stop, and returns the gaps that remain.
   - `_restore_after_partial_fill(gap)`: Puts a stop and a target back on a position whose partly filled entry was cancelled; True if they were sent.
   - `_cancelled_partial_entry(symbol)`: The latest buy bracket of `symbol` that bought shares: if it is cancelled with every leg ended, it and the stop and target prices of its legs; otherwise None.
-  - `_not_waited_on(gaps, open_orders)`: The gaps that halt. A position bought by a PARTIALLY FILLED entry (still open, or cancelled by check_bounded_entry_expiry a moment ago) waits for its bracket's legs for up to PARTIAL_FILL_GRACE: logged, not halted. Past that, or without such an entry, it halts.
+  - `_not_waited_on(gaps, open_orders)`: The gaps that halt. Two kinds wait for up to PARTIAL_FILL_GRACE, logged and not halted: a position bought by a PARTIALLY FILLED entry (still open, or cancelled by check_bounded_entry_expiry a moment ago), which waits for its bracket's legs, and one whose target is being filled in parts (`_target_is_filling`), which waits for the rest of the sale. Past that, or without either, it halts.
+  - `_target_is_filling(gap, open_orders, now)`: True if the position's target (a limit order on the closing side) is partly filled, or was filled a moment ago, after the positions were read.
   - `unprotected_positions(positions, open_orders)`: Positions without an active stop, as of now. Read-only: it halts nothing and closes nothing (that is `emergency_check_unprotected_positions`). Raises if the broker cannot be read. The lists can be passed in when the caller has them already.
   - `_recent_orders_of_all(symbols)`: The recent orders of these symbols in one request; empty if it failed.
   - `_recent_orders_of(symbol)`: Where the stop of a filled bracket is found. A failed lookup leaves the position flagged: the check fails towards the alarm, not towards silence.
@@ -624,6 +625,7 @@ Prometheus metrics of the trading system.
 - `rejected(reason)`: Risk said no. The reason is cut at its first colon and at 80 characters, so that a number inside a message cannot make a new series.
 - `account(equity, positions, gross_exposure, peak_equity)`: `peak_equity` None (the journal could not be read) leaves the last known peak alone.
 - `protection_checked(unprotected, when)`: The protection check completed and found `unprotected` positions without a stop.
+- `halted(is_halted)`: Whether new entries are halted, as of this tick.
 - `reconciled(when)`: Every order could be refreshed from the broker.
 - `candidate_pass(counts, errors)`: The observer ran the candidates on a bar. `counts`: signals per strategy (-1: that strategy broke).
 - `earnings_looked_up(known, when)`: A signal's earnings dates were looked up; `known`: the calendar could be read for all its days.
@@ -1148,6 +1150,7 @@ One pass of the trading loop, with everything it needs handed in (task 1.7).
   - `_news_for(signal, now)`: The news the Oracle may see about the signal's stock, and a line in the journal of which articles it was shown (so that its verdicts can be judged against them later). News is a help and never a condition: a cache that cannot be read means no news, not no signal. None: there is no cache or it could not be read, so nobody knows whether there is news.
   - `_snapshot(now)`: The account as it is right now. Taken per signal: an order placed for the previous signal of this cycle must count towards the limits of the next one.
   - `run_housekeeping(now)`: What has to happen whether or not anything is traded, and also while trading is halted: orders brought up to date from the broker, stale entries cancelled, positions without a stop found, fills recorded. A halt stops new entries; it must not stop anyone from watching the ones that exist.
+  - `_publish_halt()`: Whether trading is halted, for the metrics. Read again on every tick: `resume-entries` and `pause-entries` run in a process of their own.
   - `_reconcile(now)`: Refreshes our orders from the broker.
   - `_record_fills(now)`: Stores the new fills, from the last one on record.
 

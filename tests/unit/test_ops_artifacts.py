@@ -110,6 +110,7 @@ TRADING_LOOPS_ONLY = (
     "alpaca_active_positions",
     "alpaca_gross_exposure",
     "alpaca_unprotected_positions",
+    "alpaca_trading_halted",
     "alpaca_protection_check_timestamp_seconds",
     "alpaca_reconcile_timestamp_seconds",
 )
@@ -143,6 +144,7 @@ def test_the_safety_rules_watch_paper3_and_fractional_too() -> None:
     by_name = {rule["alert"]: rule for group in rules["groups"] for rule in group["rules"]}
     for name, loops in {
         "AlpacaUnprotectedPositions": "trader|paper3|fractional",
+        "AlpacaTradingHalted": "trader|paper3|fractional",
         "AlpacaProtectionCheckStale": "trader|paper3|fractional",
         "AlpacaReconcileStale": "trader|paper3",
     }.items():

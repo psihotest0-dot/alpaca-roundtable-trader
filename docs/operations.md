@@ -63,7 +63,7 @@ After pulling new code, run `poetry install` and then `poetry run alembic upgrad
 
 ### Incident Procedures
 - **Reconciliation**: If the system crashes mid-submission or enters an unknown state, it halts entries. The `reconcile_order` function attempts to recover status on restart.
-- **Unprotected Positions**: The check `emergency_check_unprotected_positions` runs on every tick of the runner, also while entries are halted or the market is closed. A position without a covering stop halts new entries and raises an alarm; it is not sold. Closing it at market happens only with `EMERGENCY_CLOSE_UNPROTECTED=true` (default `false`). Undo the halt with `resume-entries` after checking the account.
+- **Unprotected Positions**: The check `emergency_check_unprotected_positions` runs on every tick of the runner, also while entries are halted or the market is closed. A position without a covering stop halts new entries and raises an alarm; it is not sold. Shares left by an entry or a target that is being filled in parts wait up to 2 minutes first. The halt stays after its cause is gone; `AlpacaTradingHalted` reminds of it. Closing it at market happens only with `EMERGENCY_CLOSE_UNPROTECTED=true` (default `false`). Undo the halt with `resume-entries` after checking the account.
 
 ## Database Backup and Restore (SQLite)
 

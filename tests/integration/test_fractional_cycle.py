@@ -1112,6 +1112,18 @@ def test_housekeeping_publishes_the_virtual_capital_and_the_check_of_the_stops(
     assert _metric("alpaca_protection_check_timestamp_seconds") > 0
 
 
+def test_the_housekeeping_publishes_the_halt_of_the_trial(make_cycle: Any) -> None:
+    cycle = make_cycle().cycle
+
+    cycle.halt("KO has had no stop for more than 5 minutes", NOW)
+    cycle.run_housekeeping(NOW)
+    assert _metric("alpaca_trading_halted") == 1
+
+    cycle.resume(NOW)
+    cycle.run_housekeeping(NOW)
+    assert _metric("alpaca_trading_halted") == 0
+
+
 def test_the_highest_capital_outlives_a_restart(make_cycle: Any, session_factory: Any) -> None:
     broker = SecondAccount()
     setup = make_cycle(broker=broker)

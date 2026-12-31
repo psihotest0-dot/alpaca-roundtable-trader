@@ -11,6 +11,7 @@ from unittest.mock import patch
 import pytest
 from prometheus_client import REGISTRY
 
+from trading_system.domain.models import TradingState
 from trading_system.runtime.cycle import EntriesReport
 from trading_system.runtime.orchestrator import Orchestrator
 from trading_system.runtime.runner import Runner
@@ -120,6 +121,22 @@ def test_the_account_is_published_after_a_look_for_entries(run_cycle: RunCycle) 
 
     assert _value("alpaca_account_equity") == 123456.0
     assert _value("alpaca_active_positions") == 0 and _value("alpaca_gross_exposure") == 0.0
+
+
+def test_the_housekeeping_publishes_a_halt_and_that_it_was_lifted(run_cycle: RunCycle) -> None:
+    """Read from the stored state on every tick: the resume is a command in another process."""
+    cycle = run_cycle().cycle
+    cycle.run_housekeeping(datetime.now(UTC))
+    assert _value("alpaca_trading_halted") == 0
+
+    state = cycle.state_repo.get_state() or TradingState()
+    cycle.state_repo.save_state(state.model_copy(update={"is_trading_halted": True}))
+    cycle.run_housekeeping(datetime.now(UTC))
+    assert _value("alpaca_trading_halted") == 1
+
+    cycle.state_repo.save_state(state.model_copy(update={"is_trading_halted": False}))
+    cycle.run_housekeeping(datetime.now(UTC))
+    assert _value("alpaca_trading_halted") == 0
 
 
 def test_the_housekeeping_publishes_the_account_at_most_once_a_minute(

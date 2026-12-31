@@ -100,6 +100,19 @@ groups:
           summary: "{{ $value }} open position(s) without a protective stop ({{ $labels.service }})"
           description: "The bot found a position that no stop covers and has halted new entries. Look at the account (`docker compose exec {{ $labels.service }} python -m trading_system reconcile`), fix it by hand at Alpaca, then `resume-entries`. trader's paper account may be used by other tools too, so there the position may not be the bot's; paper3 has an account of its own. fractional tries the stop again by itself and stops its entries after five minutes; its commands are `fractional-report` and `fractional-resume`."
 
+      # New entries are halted: by the bot itself (a position without a stop, an order whose outcome is
+      # unknown) or by hand (`pause-entries`). The cause can be over in a minute while the halt stays until
+      # someone lifts it: on 2026-12-28 paper3 halted because of MTZ, no rule above lasted long enough to
+      # fire, and nobody knew for three days. The observer never sets the gauge.
+      - alert: AlpacaTradingHalted
+        expr: alpaca_trading_halted{service=~"trader|paper3|fractional"} > 0
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "New entries are halted ({{ $labels.service }})"
+          description: "No new position is opened until someone lifts the halt; the open ones keep their stops. `docker compose exec {{ $labels.service }} python -m trading_system status` gives the reason, `resume-entries` checks the account and lifts it. For fractional the commands are `fractional-report` and `fractional-resume`. If you paused it yourself, this is only a reminder."
+
       # `alpaca_unprotected_positions == 0` means "all protected" only while the check keeps running;
       # a check that cannot read the broker leaves the number (and this time) as they were.
       - alert: AlpacaProtectionCheckStale

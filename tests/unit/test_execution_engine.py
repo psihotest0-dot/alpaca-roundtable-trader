@@ -1074,3 +1074,90 @@ def test_a_short_position_is_not_given_a_sell_exit(clocked, mock_broker):
     engine.emergency_check_unprotected_positions()
 
     mock_broker.submit_order.assert_not_called()
+
+
+# --- a target that is filled in parts (MTZ, 2026-12-28) -------------------------------------
+# Alpaca cancels the stop leg when the target begins to fill, so the shares still to be sold have no
+# stop for that time. paper3 halted for it and stood halted for three days.
+
+
+def _bracket_selling(target_status, *, filled, filled_at=None, target_side=AlpacaOrderSide.SELL):
+    """A filled entry of 207 whose target is selling and whose stop leg is cancelled."""
+    target = _order("MTZ", target_side, AlpacaOrderType.LIMIT, target_status, 207)
+    target.filled_qty = str(filled)
+    target.filled_at = filled_at
+    stop = _stop("MTZ", 207, status=AlpacaOrderStatus.CANCELED)
+    return _entry("MTZ", AlpacaOrderStatus.FILLED, qty=207, filled=207, legs=[target, stop]), target
+
+
+def test_the_rest_of_a_target_filled_in_parts_waits_and_then_halts(
+    clocked, mock_broker, mock_state_repo
+):
+    engine, moment = clocked
+    parent, target = _bracket_selling(AlpacaOrderStatus.PARTIALLY_FILLED, filled=140)
+    mock_broker.get_positions.return_value = [_position("MTZ", 67)]
+    mock_broker.get_open_orders.return_value = [target]
+    mock_broker.get_recent_orders_for_symbol.return_value = [parent]
+
+    engine.emergency_check_unprotected_positions()
+    moment["now"] = NOW + datetime.timedelta(minutes=1)
+    engine.emergency_check_unprotected_positions()
+    assert not _halted(mock_state_repo)
+
+    # the price went back and the rest is not sold: those shares really have no stop
+    moment["now"] = NOW + datetime.timedelta(minutes=3)
+    engine.emergency_check_unprotected_positions()
+    assert _halted(mock_state_repo)
+    mock_broker.submit_order.assert_not_called()
+
+
+def test_a_target_filled_between_the_two_reads_does_not_halt(clocked, mock_broker, mock_state_repo):
+    """The positions were read with the shares still there, the open orders after the last fill."""
+    engine, _ = clocked
+    parent, _target = _bracket_selling(
+        AlpacaOrderStatus.FILLED, filled=207, filled_at=NOW - datetime.timedelta(seconds=1)
+    )
+    mock_broker.get_positions.return_value = [_position("MTZ", 67)]
+    mock_broker.get_open_orders.return_value = []
+    mock_broker.get_recent_orders_for_symbol.return_value = [parent]
+
+    engine.emergency_check_unprotected_positions()
+
+    assert not _halted(mock_state_repo)
+
+
+@pytest.mark.parametrize(
+    "status, filled, filled_at, side",
+    [
+        # sold long ago: these shares are from something else
+        (AlpacaOrderStatus.FILLED, 207, NOW - datetime.timedelta(hours=1), AlpacaOrderSide.SELL),
+        (AlpacaOrderStatus.NEW, 0, None, AlpacaOrderSide.SELL),  # the target has sold nothing
+        (AlpacaOrderStatus.CANCELED, 140, None, AlpacaOrderSide.SELL),  # it will sell no more
+        # no order that closes a long position
+        (AlpacaOrderStatus.FILLED, 207, NOW, AlpacaOrderSide.BUY),
+    ],
+)
+def test_a_gap_without_a_target_that_is_filling_halts_at_once(
+    clocked, mock_broker, mock_state_repo, status, filled, filled_at, side
+):
+    engine, _ = clocked
+    parent, target = _bracket_selling(status, filled=filled, filled_at=filled_at, target_side=side)
+    mock_broker.get_positions.return_value = [_position("MTZ", 67)]
+    mock_broker.get_open_orders.return_value = [target] if status == AlpacaOrderStatus.NEW else []
+    mock_broker.get_recent_orders_for_symbol.return_value = [parent]
+
+    engine.emergency_check_unprotected_positions()
+
+    assert _halted(mock_state_repo)
+
+
+def test_another_stocks_target_does_not_make_a_gap_wait(clocked, mock_broker, mock_state_repo):
+    engine, _ = clocked
+    _, target = _bracket_selling(AlpacaOrderStatus.PARTIALLY_FILLED, filled=140)
+    mock_broker.get_positions.return_value = [_position("AAA", 4)]
+    mock_broker.get_open_orders.return_value = [target]
+    mock_broker.get_recent_orders_for_symbol.return_value = []
+
+    engine.emergency_check_unprotected_positions()
+
+    assert _halted(mock_state_repo)

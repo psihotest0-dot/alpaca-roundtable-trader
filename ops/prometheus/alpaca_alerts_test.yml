@@ -577,3 +577,58 @@ tests:
       - eval_time: 40m
         alertname: AlpacaFractionalAlert
         exp_alerts: []
+
+  # paper3 as on 2026-12-28: the gap is gone within two minutes, the halt stays. The observer's gauge is not read.
+  - name: a halt that outlives its cause fires, and stops when it is lifted
+    interval: 1m
+    input_series:
+      - series: 'alpaca_unprotected_positions{job="alpaca-trader", instance="host.docker.internal:9103", service="paper3"}'
+        values: "0x9 1 0x60"
+      - series: 'alpaca_trading_halted{job="alpaca-trader", instance="host.docker.internal:9103", service="paper3"}'
+        values: "0x9 1x29 0x30"
+      - series: 'alpaca_trading_halted{job="alpaca-trader", instance="host.docker.internal:9104", service="fractional"}'
+        values: "0x9 1x29 0x30"
+      - series: 'alpaca_trading_halted{job="alpaca-trader", instance="host.docker.internal:9102", service="observer"}'
+        values: "1x70"
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: AlpacaUnprotectedPositions
+        exp_alerts: []
+      - eval_time: 12m
+        alertname: AlpacaTradingHalted
+        exp_alerts: []
+      - eval_time: 30m
+        alertname: AlpacaTradingHalted
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              job: alpaca-trader
+              instance: host.docker.internal:9103
+              service: paper3
+            exp_annotations:
+              summary: "New entries are halted (paper3)"
+              description: "No new position is opened until someone lifts the halt; the open ones keep their stops. `docker compose exec paper3 python -m trading_system status` gives the reason, `resume-entries` checks the account and lifts it. For fractional the commands are `fractional-report` and `fractional-resume`. If you paused it yourself, this is only a reminder."
+          - exp_labels:
+              severity: warning
+              job: alpaca-trader
+              instance: host.docker.internal:9104
+              service: fractional
+            exp_annotations:
+              summary: "New entries are halted (fractional)"
+              description: "No new position is opened until someone lifts the halt; the open ones keep their stops. `docker compose exec fractional python -m trading_system status` gives the reason, `resume-entries` checks the account and lifts it. For fractional the commands are `fractional-report` and `fractional-resume`. If you paused it yourself, this is only a reminder."
+      - eval_time: 45m
+        alertname: AlpacaTradingHalted
+        exp_alerts: []
+
+  - name: a halt that is lifted within five minutes does not fire
+    interval: 1m
+    input_series:
+      - series: 'alpaca_trading_halted{job="alpaca-trader", instance="host.docker.internal:9101", service="trader"}'
+        values: "0 0 1 1 1 1 0x20"
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: AlpacaTradingHalted
+        exp_alerts: []
+      - eval_time: 15m
+        alertname: AlpacaTradingHalted
+        exp_alerts: []

@@ -704,6 +704,7 @@ class FractionalCycle:
             ("cancel stale entries", lambda: self._cancel_stale_entries(now)),
             ("manage positions", lambda: self._manage_positions(now)),
             ("publish account", lambda: self._publish_account(now)),
+            ("publish halt", lambda: metrics.halted(self.halted())),
         )
         for name, step in steps:
             try:

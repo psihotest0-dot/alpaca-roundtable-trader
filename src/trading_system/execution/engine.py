@@ -504,9 +504,11 @@ class ExecutionEngine:
     def _not_waited_on(
         self, gaps: list["UnprotectedPosition"], open_orders: list[Any]
     ) -> list["UnprotectedPosition"]:
-        """The gaps that halt. A position bought by a PARTIALLY FILLED entry (still open, or
-        cancelled by check_bounded_entry_expiry a moment ago) waits for its bracket's legs for up
-        to PARTIAL_FILL_GRACE: logged, not halted. Past that, or without such an entry, it halts."""
+        """The gaps that halt. Two kinds wait for up to PARTIAL_FILL_GRACE, logged and not halted: a
+        position bought by a PARTIALLY FILLED entry (still open, or cancelled by
+        check_bounded_entry_expiry a moment ago), which waits for its bracket's legs, and one whose
+        target is being filled in parts (`_target_is_filling`), which waits for the rest of the
+        sale. Past that, or without either, it halts."""
         now = self._clock()
         partial = {
             str(o.symbol)
@@ -522,18 +524,56 @@ class ExecutionEngine:
                 del self._partial_cancelled[symbol]
         halting = []
         for gap in gaps:
+            waits_for = None
             if gap.symbol in partial or gap.symbol in self._partial_cancelled:
+                waits_for = "shares from a partially filled entry; waiting for the bracket's legs"
+            elif self._target_is_filling(gap, open_orders, now):
+                waits_for = "shares left while the target is being filled; waiting for the rest"
+            if waits_for is not None:
                 since = self._waiting_since.setdefault(gap.symbol, now)
                 if now - since <= PARTIAL_FILL_GRACE:
                     logger.warning(
-                        f"{gap.symbol}: {gap.quantity} shares from a partially filled entry, "
-                        f"covered {gap.covered}; waiting for the bracket's legs "
+                        f"{gap.symbol}: {gap.quantity} {waits_for}, covered {gap.covered} "
                         f"({(now - since).total_seconds():.0f} of "
                         f"{PARTIAL_FILL_GRACE.total_seconds():.0f} s)."
                     )
                     continue
             halting.append(gap)
         return halting
+
+    def _target_is_filling(
+        self, gap: "UnprotectedPosition", open_orders: list[Any], now: datetime.datetime
+    ) -> bool:
+        """True if the position's target (a limit order on the closing side) is partly filled, or was
+        filled a moment ago, after the positions were read.
+
+        Alpaca cancels the stop leg as soon as the target begins to fill (MTZ, 2026-12-28: 140 of 207
+        sold, the stop cancelled, the rest sold within two minutes), so for that time the shares
+        left have no stop."""
+        closing_side = "sell" if gap.quantity > 0 else "buy"
+
+        def is_target(order: Any) -> bool:
+            return (
+                str(order.symbol) == gap.symbol
+                and enum_text(order.type) == "limit"
+                and enum_text(order.side) == closing_side
+            )
+
+        if any(
+            is_target(order) and enum_text(order.status) == "partially_filled"
+            for order in _with_legs(open_orders)
+        ):
+            return True
+        for order in _with_legs(self._recent_orders_of(gap.symbol)):
+            filled_at = getattr(order, "filled_at", None)
+            if (
+                is_target(order)
+                and enum_text(order.status) == "filled"
+                and isinstance(filled_at, datetime.datetime)
+                and now - filled_at <= PARTIAL_FILL_GRACE
+            ):
+                return True
+        return False
 
     def unprotected_positions(
         self, positions: Optional[list[Any]] = None, open_orders: Optional[list[Any]] = None
@@ -612,7 +652,8 @@ def is_refusal(error: BaseException) -> bool:
 
 # How long a position bought by a partially filled entry may wait for its bracket's legs before
 # the protection check halts: the cancel of the rest goes out on one housekeeping round, the legs
-# are there by the next (a round is at most a minute with the market open).
+# are there by the next (a round is at most a minute with the market open). The shares left of a
+# target that is being filled in parts wait as long for the rest of the sale.
 PARTIAL_FILL_GRACE = datetime.timedelta(minutes=2)
 
 # Statuses of an order that is live at the exchange.

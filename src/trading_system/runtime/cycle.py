@@ -706,12 +706,19 @@ class TradingCycle:
             ("cancel stale entries", self.execution.check_bounded_entry_expiry),
             ("check protection", self.execution.emergency_check_unprotected_positions),
             ("record fills", lambda: self._record_fills(now)),
+            ("publish halt", self._publish_halt),
         )
         for name, step in steps:
             try:
                 step()
             except Exception:
                 logger.exception(f"Housekeeping step failed: {name}")
+
+    def _publish_halt(self) -> None:
+        """Whether trading is halted, for the metrics. Read again on every tick: `resume-entries` and
+        `pause-entries` run in a process of their own."""
+        state = self.state_repo.get_state()
+        metrics.halted(state is not None and state.is_trading_halted)
 
     def _reconcile(self, now: datetime) -> None:
         """Refreshes our orders from the broker."""

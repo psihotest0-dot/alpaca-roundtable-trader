@@ -104,6 +104,13 @@ PROTECTION_CHECK_TIMESTAMP = Gauge(
     "alpaca_protection_check_timestamp_seconds",
     "Unix time of the last protection check that completed (the broker could be read)",
 )
+# Set on every tick from where the halt is kept, so it also shows a halt from before a restart, and a
+# resume made by a command in another process. Until 2026-12-31 nothing told of a halt: paper3 stood
+# halted for three days, because what had halted it was over within two minutes.
+TRADING_HALTED = Gauge(
+    "alpaca_trading_halted",
+    "1 while new entries are halted (or paused by hand), 0 while they are not",
+)
 RECONCILE_TIMESTAMP = Gauge(
     "alpaca_reconcile_timestamp_seconds",
     "Unix time of the last order reconciliation in which every order could be refreshed",
@@ -246,6 +253,12 @@ def protection_checked(unprotected: int, when: Optional[float] = None) -> None:
     """The protection check completed and found `unprotected` positions without a stop."""
     UNPROTECTED_POSITIONS.set(unprotected)
     PROTECTION_CHECK_TIMESTAMP.set(time.time() if when is None else when)
+
+
+@_safely
+def halted(is_halted: bool) -> None:
+    """Whether new entries are halted, as of this tick."""
+    TRADING_HALTED.set(1 if is_halted else 0)
 
 
 @_safely
